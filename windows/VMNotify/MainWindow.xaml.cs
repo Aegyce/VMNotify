@@ -92,10 +92,7 @@ public partial class MainWindow : Window
         using (var loadedIcon = new System.Drawing.Icon(stream, 32, 32)) trayIcon = (System.Drawing.Icon)loadedIcon.Clone();
         connectionTrayIcons = new(trayIcon);
         tray = new() { Icon = connectionTrayIcons[ConnectionState.Disconnected], Text = "VMNotify", Visible = !preview };
-        var menu = new System.Windows.Forms.ContextMenuStrip();
-        menu.Items.Add("打开 VMNotify", null, (_, _) => Dispatcher.Invoke(ShowWindow));
-        menu.Items.Add("退出", null, (_, _) => Dispatcher.InvokeAsync(async () => { quitting = true; await Stop(); Close(); }));
-        tray.ContextMenuStrip = menu; tray.DoubleClick += (_, _) => Dispatcher.Invoke(ShowWindow);
+        InitializeTrayMenu();
         if (!preview) {
             try { if (File.Exists(settingsFile)) saved = JsonSerializer.Deserialize<Settings>(File.ReadAllText(settingsFile)) ?? new(); }
             catch (Exception ex) { WpfMessageBox.Show("读取设置失败：" + ex.Message, "VMNotify"); }
@@ -232,7 +229,7 @@ public partial class MainWindow : Window
     private void BrowseKeyClicked(object sender, RoutedEventArgs e) { var dialog = new Microsoft.Win32.OpenFileDialog { Title = "选择 SSH 私钥", CheckFileExists = true }; if (dialog.ShowDialog(this) == true) IdentityInput.Text = dialog.FileName; }
     private async void ConnectClicked(object sender, RoutedEventArgs e) => await Connect();
     private async void DisconnectClicked(object sender, RoutedEventArgs e) {
-        if (busy) return;
+        if (busy || quitting) return;
         busy = true;
         try {
             if (saved.ScheduleEnabled) pausedWindow = DailySchedule.Parse(saved.ConnectTime, saved.DisconnectTime).WindowStart(DateTime.Now);
@@ -290,6 +287,7 @@ public partial class MainWindow : Window
         StatusIcon.Text = connected ? "\uE73E" : "\uE8D7";
         var icon = connectionTrayIcons[connection];
         if (!ReferenceEquals(tray.Icon, icon)) tray.Icon = icon;
+        if (trayMenu.IsOpen) RefreshTrayMenu();
         tray.Text = "VMNotify · " + (connection switch {
             ConnectionState.Connected => "已连接 · 正在监听",
             ConnectionState.Degraded => "已连接 · 监听异常",
@@ -301,29 +299,38 @@ public partial class MainWindow : Window
         QuickConnect.Content = HostInput.Text.Length == 0 ? "配置连接" : connected ? "重新连接" : "连接虚拟机";
     }
     private static string StartupCommand() => "\"" + Environment.ProcessPath + "\"";
-    private void SaveSettings()
+    private void SaveSettings(Settings? changes = null)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(settingsFile)!);
-        File.WriteAllText(settingsFile + ".tmp", JsonSerializer.Serialize(saved, new JsonSerializerOptions { WriteIndented = true }));
+        File.WriteAllText(settingsFile + ".tmp", JsonSerializer.Serialize(changes ?? saved, new JsonSerializerOptions { WriteIndented = true }));
         File.Move(settingsFile + ".tmp", settingsFile, overwrite: true);
+        if (changes != null) saved = changes;
     }
-    private async Task Connect()
+    private async Task Connect(bool fromTray = false)
     {
-        if (busy) return;
+        if (busy || quitting || (fromTray && !running.IsCompleted)) return;
+        if (fromTray && NeedsConnectionSetup) {
+            SelectPage(1);
+            ShowWindow();
+            return;
+        }
         busy = true; SaveConnect.IsEnabled = QuickConnect.IsEnabled = false;
         try {
-            if (!int.TryParse(PortInput.Text, out var port)) throw new ArgumentException("SSH 端口必须是数字");
-            var cfg = saved with { Host = HostInput.Text.Trim(), User = UserInput.Text.Trim(), Port = port,
-                IdentityFile = IdentityInput.Text.Trim(), AgentPath = AgentInput.Text.Trim(), EnabledApps = enabled.ToArray() }; // General options are saved independently.
-
-            cfg.Validate(); Receiver.SshPath(); saved = cfg; SaveSettings();
+            var cfg = saved;
+            if (!fromTray) {
+                if (!int.TryParse(PortInput.Text, out var port)) throw new ArgumentException("SSH 端口必须是数字");
+                cfg = saved with { Host = HostInput.Text.Trim(), User = UserInput.Text.Trim(), Port = port,
+                    IdentityFile = IdentityInput.Text.Trim(), AgentPath = AgentInput.Text.Trim(), EnabledApps = enabled.ToArray() };
+            }
+            cfg.Validate(); Receiver.SshPath();
+            if (!fromTray) SaveSettings(cfg);
             await Stop(); if (quitting) return;
             pausedWindow = null; scheduleRetryAfter = DateTime.MinValue;
             if (!cfg.ScheduleEnabled) scheduleStatus = "";
-            if (!cfg.ScheduleEnabled || DailySchedule.Parse(cfg.ConnectTime, cfg.DisconnectTime).WindowStart(DateTime.Now, saved.ScheduleDays) != null) {
+            if (!cfg.ScheduleEnabled || ScheduledWindow(DateTime.Now) != null) {
                 activeIconScope = IconHistory.Scope(cfg); cancellation = new(); running = receiver.Run(cfg, cancellation.Token);
             } else scheduleStatus = $"等待{ScheduleDaysLabel} {cfg.ConnectTime} 自动连接（本机时间）";
-            SelectPage(0);
+            if (!fromTray) SelectPage(0);
         } catch (Exception ex) { WpfMessageBox.Show(this, ex.Message, "VMNotify", MessageBoxButton.OK, MessageBoxImage.Warning); }
         finally { busy = false; SaveConnect.IsEnabled = QuickConnect.IsEnabled = true; RefreshStatus(); }
     }
@@ -342,8 +349,7 @@ public partial class MainWindow : Window
             if (cfg.ScheduleEnabled) _ = DailySchedule.Parse(cfg.ConnectTime, cfg.DisconnectTime);
             CalendarUpdateSchedule.Validate(cfg.CalendarUpdateDay, cfg.CalendarUpdateTime);
             var previous = saved;
-            saved = cfg;
-            try { SaveSettings(); } catch { saved = previous; throw; }
+            SaveSettings(cfg);
             using (var key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run")) {
                 if (StartupInput.IsChecked == true) key.SetValue("VMNotify", StartupCommand()); else key.DeleteValue("VMNotify", false);
             }
@@ -360,6 +366,8 @@ public partial class MainWindow : Window
     }
 
     private string ScheduleDaysLabel => saved.ScheduleDays == ScheduleDays.ChinaWorkdays ? "中国工作日" : "每天";
+    private DateTime? ScheduledWindow(DateTime now) =>
+        DailySchedule.Parse(saved.ConnectTime, saved.DisconnectTime).WindowStart(now, saved.ScheduleDays);
     private async Task EvaluateSchedule()
     {
         if (!loaded || previewMode || busy || quitting || !saved.ScheduleEnabled) return;
@@ -367,7 +375,7 @@ public partial class MainWindow : Window
         busy = true;
         try {
             var now = DateTime.Now;
-            var window = DailySchedule.Parse(saved.ConnectTime, saved.DisconnectTime).WindowStart(now, saved.ScheduleDays);
+            var window = ScheduledWindow(now);
             scheduleStatus = window == null ? $"等待{ScheduleDaysLabel} {saved.ConnectTime} 自动连接（本机时间）"
                 : pausedWindow == window ? "本时段已手动断开，下个时段自动连接"
                 : $"{ScheduleDaysLabel} {saved.ConnectTime}–{saved.DisconnectTime} 连接（本机时间）";
@@ -464,6 +472,7 @@ public partial class MainWindow : Window
         }
         foreach (bool light in new[] { false, true }) {
             SystemTheme.Apply(this, light);
+            PreviewTrayMenu(directory, light);
             await PreviewSshHost(directory, light);
             await PreviewRules(directory, light);
             UpdateLayout();
