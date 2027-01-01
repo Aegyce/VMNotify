@@ -39,7 +39,8 @@ internal sealed class AppChoice : System.ComponentModel.INotifyPropertyChanged
 
 public partial class MainWindow : Window
 {
-    private readonly (FrameworkElement Body, System.Windows.Controls.RadioButton Tab, FrameworkElement? Footer)[] pages;
+    private readonly (System.Windows.Controls.DockPanel View, System.Windows.Controls.RadioButton Tab, System.Windows.Controls.ScrollViewer? Scroll)[] pages;
+    private System.Windows.Controls.ScrollViewer? PageScroll => pages[currentPage].Scroll;
     private int currentPage;
     private readonly Receiver receiver = new();
     private readonly System.Windows.Forms.NotifyIcon tray;
@@ -76,9 +77,9 @@ public partial class MainWindow : Window
         if (!preview) Diagnostics.Write("Application started");
         InitializeComponent();
         pages = [
-            (OverviewPage, OverviewNav, null), (ConnectionPage, ConnectionNav, ConnectionFooter),
-            (AppsPage, AppsNav, null), (AboutPage, AboutNav, null),
-            (SettingsPage, SettingsNav, SettingsFooter), (RulesHost, AppsNav, null)
+            (OverviewView, OverviewNav, OverviewScroll), (ConnectionView, ConnectionNav, ConnectionScroll),
+            (AppsView, AppsNav, AppsScroll), (AboutView, AboutNav, AboutScroll),
+            (SettingsView, SettingsNav, SettingsScroll), (RulesView, AppsNav, null)
         ];
         Sidebar.SizeChanged += (_, _) => PositionIndicator(false);
         IsVisibleChanged += PreparePages;
@@ -265,11 +266,8 @@ public partial class MainWindow : Window
         AppListHeading.Text = $"{(showingIgnored ? "已忽略的应用" : "可转发的应用")}（{filtered.Length}）";
         IgnoredAppsButton.Content = showingIgnored ? "返回应用列表" : $"已忽略的应用（{saved.IgnoredApps.Count}）";
         RefreshTrayImages(snapshot ?? receiver.SnapshotIcons());
-        // Discovery can finish after the window's first frame.
-        if (IsVisible && !AppsPage.IsVisible && AppItems.HasItems)
-            Dispatcher.InvokeAsync(() => {
-                if (IsVisible && !quitting && AppsPage.Visibility == Visibility.Collapsed) PrepareControl(AppItems);
-            }, DispatcherPriority.ApplicationIdle);
+        if (IsVisible && AppItems.HasItems && RulesHost.Content == null && !previewMode)
+            Dispatcher.InvokeAsync(PrepareRule, DispatcherPriority.ApplicationIdle);
     }
     private void RefreshTrayImages(ILookup<string, IconObservation> snapshot) {
         var inScope = previewMode || activeIconScope == IconHistory.Scope(saved);
@@ -442,13 +440,14 @@ public partial class MainWindow : Window
     }
     private void EnsureScrollbar()
     {
+        if (PageScroll == null) return;
         PageScroll.ApplyTemplate();
         overlayBar ??= PageScroll.Template.FindName("PART_VerticalScrollBar", PageScroll) as ScrollBar;
     }
     private void ShowScrollbar()
     {
         EnsureScrollbar();
-        if (overlayBar == null || PageScroll.ScrollableHeight <= 0) return;
+        if (overlayBar == null || PageScroll == null || PageScroll.ScrollableHeight <= 0) return;
         overlayBar.BeginAnimation(OpacityProperty, new DoubleAnimation(1, TimeSpan.FromMilliseconds(80)));
         scrollIdle.Stop(); scrollIdle.Start();
     }
@@ -460,7 +459,7 @@ public partial class MainWindow : Window
     }
     private void PageScrolled(object sender, System.Windows.Controls.ScrollChangedEventArgs e)
     {
-        if (e.VerticalChange != 0 && DateTime.UtcNow >= suppressScrollUntil) ShowScrollbar();
+        if (sender == PageScroll && e.VerticalChange != 0 && DateTime.UtcNow >= suppressScrollUntil) ShowScrollbar();
     }
     private void PageWheel(object sender, System.Windows.Input.MouseWheelEventArgs e) => ShowScrollbar();
 
@@ -503,6 +502,24 @@ public partial class MainWindow : Window
             UpdateLayout();
             if (!OverviewPage.IsVisible || SettingsFooter.IsVisible || ConnectionFooter.IsVisible || transition != null)
                 throw new InvalidOperationException("Rapid navigation left stale content or blocked input");
+            // Sample the real transition clock without relying on a particular display refresh rate.
+            SwitchPage(1, true);
+            UpdateLayout();
+            transition!.SeekAlignedToLastTick(this, TimeSpan.FromMilliseconds(50), TimeSeekOrigin.BeginTime);
+            var alpha = OverviewView.Opacity;
+            if (!OverviewView.IsVisible || !ConnectionFooter.IsVisible || alpha is < .4 or > .6 ||
+                OverviewView.IsHitTestVisible || !ConnectionView.IsHitTestVisible)
+                throw new InvalidOperationException("Outgoing content must fade while only the incoming page accepts input");
+            SwitchPage(0, true);
+            if (Math.Abs(OverviewView.Opacity - alpha) > .01)
+                throw new InvalidOperationException("Reversing a transition must preserve its opacity");
+            SwitchPage(4, true);
+            transition!.SkipToFill(this);
+            for (int attempt = 0; transition != null && attempt < 50; attempt++) await Task.Delay(10);
+            if (transition != null || !SettingsFooter.IsVisible || !SettingsView.IsHitTestVisible ||
+                pages.Count(p => p.View.IsVisible) != 1 || SettingsView.Opacity != 1)
+                throw new InvalidOperationException("Interrupted transition did not settle on the last selection");
+            SelectPage(0);
             PreviewTrayMenu(directory, light);
             await PreviewSshHost(directory, light);
             await PreviewRules(directory, light);
@@ -512,9 +529,10 @@ public partial class MainWindow : Window
                 throw new InvalidOperationException("Control text did not follow theme");
             for (int i = 0; i < names.Length; i++) {
                 SelectPage(i); UpdateLayout(); await Task.Delay(150); HideScrollbarImmediately();
-                var (body, tab, footer) = pages[i];
+                var (view, tab, scroll) = pages[i];
                 var center = tab.TranslatePoint(new System.Windows.Point(0, tab.ActualHeight / 2), Sidebar).Y;
-                if (!body.IsVisible || tab.IsChecked != true || footer?.IsVisible == false || PageTitle.Text != (string)tab.Content ||
+                if (!view.IsVisible || !scroll!.IsVisible || tab.IsChecked != true || ((System.Windows.Controls.TextBlock)view.Children[0]).Text != (string)tab.Content ||
+                    SettingsFooter.IsVisible != (view == SettingsView) || ConnectionFooter.IsVisible != (view == ConnectionView) ||
                     Math.Abs(IndicatorOffset.Y + NavIndicator.Height / 2 - center) > 1 || transition != null)
                     throw new InvalidOperationException("Navigation state mismatch: " + names[i]);
                 Capture(names[i] + (light ? "-light" : "-dark"));
@@ -561,7 +579,7 @@ public partial class MainWindow : Window
                     CalendarAutoInput.IsChecked = true;
                     RefreshCalendarStatus();
                     foreach (var calendarWidth in new[] { 1024d, 900d }) {
-                        Width = calendarWidth; UpdateLayout(); PageScroll.ScrollToEnd(); UpdateLayout();
+                        Width = calendarWidth; UpdateLayout(); SettingsScroll.ScrollToEnd(); UpdateLayout();
                         await Task.Delay(150); HideScrollbarImmediately();
                         double Right(FrameworkElement element) => element.TranslatePoint(new System.Windows.Point(element.ActualWidth, 0), Root).X;
                         if (Right(UpdateCalendarButton) > Right(CalendarCard) - 10 || Right(CalendarTimeInput) > Right(CalendarCard) - 10
@@ -575,14 +593,14 @@ public partial class MainWindow : Window
                 }
             }
         }
-        SystemTheme.Apply(this, false); Height = 620; PageScroll.Height = 240; SelectPage(1); UpdateLayout();
+        SystemTheme.Apply(this, false); Height = 620; ConnectionScroll.Height = 240; SelectPage(1); UpdateLayout();
         await Task.Delay(200); HideScrollbarImmediately();
-        if (PageScroll.ScrollableHeight <= 0) throw new InvalidOperationException("Scroll test needs overflowing content");
+        if (ConnectionScroll.ScrollableHeight <= 0) throw new InvalidOperationException("Scroll test needs overflowing content");
         double width = ConnectionPage.ActualWidth;
         if (overlayBar!.Opacity != 0) throw new InvalidOperationException("Idle scrollbar must be hidden");
         Capture("scroll-idle");
-        PageScroll.ScrollToVerticalOffset(80); UpdateLayout(); await Task.Delay(150);
-        if (overlayBar.Opacity < .9 || PageScroll.VerticalOffset <= 0) throw new InvalidOperationException("Scrollbar did not appear during scroll");
+        ConnectionScroll.ScrollToVerticalOffset(80); UpdateLayout(); await Task.Delay(150);
+        if (overlayBar.Opacity < .9 || ConnectionScroll.VerticalOffset <= 0) throw new InvalidOperationException("Scrollbar did not appear during scroll");
         if (Math.Abs(ConnectionPage.ActualWidth - width) > .1) throw new InvalidOperationException("Overlay scrollbar shifted layout");
         var barRight = overlayBar.TranslatePoint(new System.Windows.Point(overlayBar.ActualWidth, 0), Root).X;
         var barLeft = overlayBar.TranslatePoint(new System.Windows.Point(), Root).X;

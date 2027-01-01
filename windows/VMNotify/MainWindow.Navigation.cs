@@ -2,6 +2,8 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using System.Windows.Input;
+using Panel = System.Windows.Controls.Panel;
 
 namespace VMNotify;
 
@@ -15,88 +17,113 @@ public partial class MainWindow
     private void ConnectionClicked(object sender, RoutedEventArgs e) => SelectPage(1);
     private void AppsClicked(object sender, RoutedEventArgs e) => SelectPage(2);
 
-    private void SelectPage(int index)
-    {
-        if (currentPage == index) return;
-        var previous = pages[currentPage];
-        var next = pages[index];
-        currentPage = index;
-        previous.Body.Visibility = Visibility.Collapsed;
-        if (previous.Footer != null) previous.Footer.Visibility = Visibility.Collapsed;
-        if (previous.Body == RulesHost) RulesHost.Content = null;
-        PageScroll.Visibility = next.Body == RulesHost ? Visibility.Collapsed : Visibility.Visible;
-        suppressScrollUntil = DateTime.UtcNow.AddMilliseconds(120);
-        if (PageScroll.VerticalOffset > 0) PageScroll.ScrollToTop();
-        HideScrollbarImmediately();
-        next.Body.Visibility = Visibility.Visible;
-        if (next.Footer != null) next.Footer.Visibility = Visibility.Visible;
-        PageTitle.Text = next.Body == RulesHost ? "应用管理 / 通知规则" : (string)next.Tab.Content;
-        next.Tab.IsChecked = true;
-
-        bool animate = IsLoaded && IsVisible && !previewMode && SystemParameters.ClientAreaAnimation;
-        PositionIndicator(animate);
-        AnimatePage(previous.Body, next.Body, animate);
-    }
-
+    private const double NavigationSpeed = 2;
+    private static TimeSpan NavigationTime(double milliseconds) => TimeSpan.FromMilliseconds(milliseconds / NavigationSpeed);
     private Storyboard? transition;
 
-    private void AnimatePage(FrameworkElement previous, FrameworkElement page, bool animate)
+    private void SelectPage(int index) =>
+        SwitchPage(index, IsLoaded && IsVisible && !previewMode && SystemParameters.ClientAreaAnimation);
+
+    private void SwitchPage(int index, bool animate)
     {
+        if (currentPage == index) return;
+        var previous = pages[currentPage].View;
+        var next = pages[index];
+        HideScrollbarImmediately();
+        overlayBar = null;
+        currentPage = index;
+        next.Tab.IsChecked = true;
+        if (previous.IsKeyboardFocusWithin) next.Tab.Focus();
+        previous.IsHitTestVisible = false;
+        KeyboardNavigation.SetTabNavigation(previous, KeyboardNavigationMode.None);
+        next.View.IsHitTestVisible = true;
+        KeyboardNavigation.SetTabNavigation(next.View, KeyboardNavigationMode.Continue);
+        suppressScrollUntil = DateTime.UtcNow + NavigationTime(120);
+        bool entering = next.View.Visibility != Visibility.Visible;
+        if (entering) {
+            // Keep the old viewport, title and footer intact above the incoming page.
+            Panel.SetZIndex(next.View, pages.Where(p => p.View.Visibility == Visibility.Visible)
+                .Min(p => Panel.GetZIndex(p.View)) - 1);
+            next.View.Visibility = Visibility.Visible;
+            if (next.Scroll?.VerticalOffset > 0) next.Scroll.ScrollToTop();
+        }
+
+        PositionIndicator(animate);
+        if (!animate) { FinishTransition(); return; }
+
+        // Keep cleanup and preparation of the next form off the last moving frames.
+        var motion = new Storyboard { Duration = NavigationTime(285) };
+        foreach (var (view, _, _) in pages) {
+            if (view.Visibility != Visibility.Visible) continue;
+            // Reversing mid-fade starts at the displayed alpha. Opaque layers below
+            // the destination stay in place until it covers them completely.
+            double target = Panel.GetZIndex(view) > Panel.GetZIndex(next.View) ? 0 : 1;
+            if (target == 1 && view.Opacity == 1) continue;
+            var fade = new DoubleAnimation(view.Opacity, target, NavigationTime(205)) {
+                AccelerationRatio = .28, DecelerationRatio = .44
+            };
+            Storyboard.SetTarget(fade, view);
+            Storyboard.SetTargetProperty(fade, new PropertyPath(OpacityProperty));
+            motion.Children.Add(fade);
+        }
+        bool interrupted = transition != null;
+        transition?.Remove(this);
+        transition = motion;
+        motion.Completed += (_, _) => { if (transition == motion) FinishTransition(); };
+        motion.Begin(this, HandoffBehavior.SnapshotAndReplace, true);
+        if (interrupted) motion.SeekAlignedToLastTick(this, TimeSpan.Zero, TimeSeekOrigin.BeginTime);
+        if (entering) AnimateContent(previous, next.View);
+    }
+
+    private void FinishTransition()
+    {
+        foreach (var (view, _, _) in pages) {
+            if (view != pages[currentPage].View && view.Visibility == Visibility.Visible)
+                view.Visibility = Visibility.Hidden;
+        }
+        if (pages[currentPage].View != RulesView && preparedRule == null) RulesHost.Content = null;
+        Panel.SetZIndex(pages[currentPage].View, 0);
         transition?.Remove(this);
         transition = null;
-        if (!animate) return;
+        if (IsVisible && pages[currentPage].View == AppsView && RulesHost.Content == null && !previewMode)
+            Dispatcher.InvokeAsync(PrepareRule, DispatcherPriority.ApplicationIdle);
+    }
 
-        var motion = new Storyboard { FillBehavior = FillBehavior.Stop };
-        void Add(FrameworkElement target, PropertyPath path, double start, double end, int duration, int delay)
+    private void AnimateContent(FrameworkElement previous, FrameworkElement page)
+    {
+        // Start gently under the outgoing layer and keep moving after it clears.
+        void Slide(FrameworkElement section, double distance, int duration, bool horizontal = false)
         {
-            // Hold the initial value during the stagger, including the very first frame.
-            var frames = new DoubleAnimationUsingKeyFrames();
-            frames.KeyFrames.Add(new DiscreteDoubleKeyFrame(start, TimeSpan.Zero));
-            if (delay > 0) frames.KeyFrames.Add(new DiscreteDoubleKeyFrame(start, TimeSpan.FromMilliseconds(delay)));
-            frames.KeyFrames.Add(new EasingDoubleKeyFrame(end, TimeSpan.FromMilliseconds(delay + duration),
-                new CubicEase { EasingMode = EasingMode.EaseOut }));
-            Storyboard.SetTarget(frames, target);
-            Storyboard.SetTargetProperty(frames, path);
-            motion.Children.Add(frames);
-        }
-
-        void Reveal(FrameworkElement section, double opacity, int duration, double y = 0, int delay = 0, double x = 0)
-        {
-            Add(section, new PropertyPath(OpacityProperty), opacity, 1, duration, delay);
-            if (x == 0 && y == 0) return;
             if (section.RenderTransform is not TranslateTransform) section.RenderTransform = new TranslateTransform();
-            var axis = x == 0 ? TranslateTransform.YProperty : TranslateTransform.XProperty;
-            Add(section, new PropertyPath("(0).(1)", RenderTransformProperty, axis), x == 0 ? y : x, 0, duration, delay);
+            var axis = horizontal ? TranslateTransform.XProperty : TranslateTransform.YProperty;
+            section.RenderTransform.BeginAnimation(axis, new DoubleAnimation(distance, 0, NavigationTime(duration)) {
+                AccelerationRatio = .24, DecelerationRatio = .72, FillBehavior = FillBehavior.Stop
+            });
         }
 
-        Reveal(PageTitle, .72, 110);
-        if (page == OverviewPage) {
-            Reveal(StatusCard, .68, 145, y: 5);
-            Reveal(OverviewLinks, .58, 165, y: 8, delay: 16);
-            Reveal(RecentAlerts, .55, 170, y: 9, delay: 32);
-        } else if (page == ConnectionPage) {
-            Reveal(ConnectionDetails, .65, 155, x: 7);
-            Reveal(ConnectionOptions, .55, 165, x: 10, delay: 20);
-            Reveal(ConnectionFooter, .72, 125, delay: 32);
-        } else if (page == SettingsPage) {
-            Reveal(StartupOptions, .72, 140, y: 4);
-            Reveal(ScheduleCard, .58, 175, y: 9, delay: 22);
-            Reveal(CalendarCard, .7, 165, y: 6, delay: 36);
-        } else if (page == RulesHost) {
-            Reveal(RulesHost, .58, 190, x: 14);
-        } else if (page == AppsPage && previous == RulesHost) {
-            Reveal(PageScroll, .65, 165, x: -10);
-        } else if (page == AppsPage) {
-            Reveal(AppTools, .62, 125);
-            // Move the list as one unit, regardless of the number of applications.
-            if (AppItems.HasItems) Reveal(AppItems, .5, 175, y: 10, delay: 22);
-            else Reveal(EmptyApps, .54, 150, y: 5, delay: 20);
-        } else if (page == AboutPage) {
-            Reveal(AboutDetails, .55, 130);
-            Reveal(UpdateDetails, .48, 155, delay: 25);
+        if (page == OverviewView) {
+            Slide(StatusCard, 6, 235);
+            Slide(OverviewLinks, 9, 260);
+            Slide(RecentAlerts, 11, 280);
+        } else if (page == ConnectionView) {
+            Slide(ConnectionDetails, 9, 245, true);
+            Slide(ConnectionOptions, 12, 275, true);
+        } else if (page == SettingsView) {
+            Slide(StartupOptions, 5, 235);
+            Slide(ScheduleCard, 10, 270);
+            Slide(CalendarCard, 8, 285);
+        } else if (page == RulesView) {
+            Slide(RulesHost, 20, 275, true);
+        } else if (page == AppsView && previous == RulesView) {
+            Slide(AppsScroll, -16, 265, true);
+        } else if (page == AppsView) {
+            if (AppItems.HasItems) Slide(AppItems, 11, 275);
+            else Slide(EmptyApps, 6, 245);
+        } else if (page == AboutView) {
+            UpdateDetails.BeginAnimation(OpacityProperty, new DoubleAnimation(.7, 1, NavigationTime(275)) {
+                FillBehavior = FillBehavior.Stop
+            });
         }
-        motion.Begin(this, HandoffBehavior.SnapshotAndReplace, true);
-        transition = motion;
     }
 
     private void PositionIndicator(bool animate)
@@ -108,7 +135,7 @@ public partial class MainWindow
         // The About tab sits apart from the others. Avoid sweeping across the empty space.
         if (Math.Abs(y - from) > 150) from = y + Math.CopySign(12, from - y);
         IndicatorOffset.BeginAnimation(TranslateTransform.YProperty, animate && from != y ?
-            new DoubleAnimation(from, y, TimeSpan.FromMilliseconds(165)) {
+            new DoubleAnimation(from, y, NavigationTime(165)) {
                 EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut },
                 FillBehavior = FillBehavior.Stop
             } : null);
@@ -116,21 +143,18 @@ public partial class MainWindow
 
     private async void PreparePages(object sender, DependencyPropertyChangedEventArgs e)
     {
-        if (!IsVisible) return;
-        // Create templates after the first frame, yielding to input between pages.
-        foreach (var page in new[] { ConnectionPage, AppsPage, SettingsPage, AboutPage }) {
+        if (!IsVisible) { FinishTransition(); return; }
+        // Hidden pages participate in layout, so the first click doesn't have
+        // to construct controls, lay out the list or measure a new footer.
+        foreach (var (view, _, _) in pages) {
+            if (view == RulesView || view.Visibility != Visibility.Collapsed) continue;
             await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
             if (!IsVisible || quitting) return;
-            if (page.Visibility == Visibility.Visible) continue;
-            foreach (UIElement child in page.Children) PrepareControl(child);
+            if (view.Visibility == Visibility.Collapsed) view.Visibility = Visibility.Hidden;
         }
-    }
-
-    private void PrepareControl(UIElement child)
-    {
-        if (child.Visibility == Visibility.Collapsed || (child.IsMeasureValid && child.IsArrangeValid) || PageScroll.ViewportWidth <= 0) return;
-        var width = PageScroll.ViewportWidth;
-        child.Measure(new System.Windows.Size(width, double.PositiveInfinity));
-        child.Arrange(new Rect(0, 0, width, child.DesiredSize.Height));
+        if (transition == null && AppItems.HasItems) {
+            await Dispatcher.Yield(DispatcherPriority.ApplicationIdle);
+            PrepareRule();
+        }
     }
 }

@@ -133,6 +133,23 @@
                 </Grid>
             </ControlTemplate></Setter.Value></Setter>
         </Style>
+        <Style x:Key="PageLayer" TargetType="DockPanel">
+            <Setter Property="Background" Value="{DynamicResource WindowBackground}"/>
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Setter Property="ClipToBounds" Value="True"/>
+        </Style>
+        <Style x:Key="PageHeading" TargetType="TextBlock">
+            <Setter Property="DockPanel.Dock" Value="Top"/>
+            <Setter Property="FontSize" Value="24"/>
+            <Setter Property="Margin" Value="0,0,18,18"/>
+        </Style>
+        <Style x:Key="PageViewer" TargetType="ScrollViewer" BasedOn="{StaticResource OverlayScroll}">
+            <Setter Property="Padding" Value="0,0,18,0"/>
+            <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+            <Setter Property="HorizontalScrollBarVisibility" Value="Disabled"/>
+            <EventSetter Event="ScrollChanged" Handler="PageScrolled"/>
+            <EventSetter Event="PreviewMouseWheel" Handler="PageWheel"/>
+        </Style>
     </Window.Resources>
 
     <Grid x:Name="Root" Background="{DynamicResource WindowBackground}">
@@ -172,10 +189,9 @@
         </Grid>
 
         <Grid Grid.Row="1" Grid.Column="1" Margin="16,12,6,12">
-            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <TextBlock x:Name="PageTitle" Text="概览" FontSize="24" Margin="0,0,18,18"/>
-            <ScrollViewer x:Name="PageScroll" Grid.Row="1" Padding="0,0,18,0" Style="{StaticResource OverlayScroll}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" ScrollChanged="PageScrolled" PreviewMouseWheel="PageWheel">
-                <Grid>
+            <DockPanel x:Name="OverviewView" Style="{StaticResource PageLayer}" Visibility="Visible">
+                <TextBlock Style="{StaticResource PageHeading}" Text="{Binding Content, ElementName=OverviewNav}"/>
+                <ScrollViewer x:Name="OverviewScroll" Style="{StaticResource PageViewer}">
                     <StackPanel x:Name="OverviewPage">
                         <Border x:Name="StatusCard" Style="{StaticResource Card}" Padding="24" Margin="0,0,0,22">
                             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="54"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -211,8 +227,17 @@
                             <Grid Margin="0,22,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Button Content="测试本机通知" Click="TestClicked"/><TextBlock Grid.Column="1" Text="关闭窗口后，仍在系统托盘中运行。" Style="{StaticResource Secondary}" VerticalAlignment="Center" Margin="16,0,0,0"/></Grid>
                         </StackPanel>
                     </StackPanel>
-
-                    <StackPanel x:Name="ConnectionPage" Visibility="Collapsed">
+                </ScrollViewer>
+            </DockPanel>
+            <DockPanel x:Name="ConnectionView" Style="{StaticResource PageLayer}">
+                <TextBlock Style="{StaticResource PageHeading}" Text="{Binding Content, ElementName=ConnectionNav}"/>
+                <Grid x:Name="ConnectionFooter" DockPanel.Dock="Bottom" Margin="0,18,18,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <TextBlock Text="使用 SSH 密钥登录；首次连接会弹窗请求确认主机指纹。" Style="{StaticResource Secondary}" VerticalAlignment="Center" Margin="0,0,16,0"/>
+                    <Button x:Name="SaveConnect" Grid.Column="1" HorizontalAlignment="Right" Style="{StaticResource Primary}" Content="保存并连接" Click="ConnectClicked"/>
+                </Grid>
+                <ScrollViewer x:Name="ConnectionScroll" Style="{StaticResource PageViewer}">
+                    <StackPanel x:Name="ConnectionPage">
                         <StackPanel x:Name="ConnectionDetails">
                             <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
                                 <StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Text="虚拟机地址"/><TextBlock Text="IP 地址或主机名" Style="{StaticResource Secondary}"/></StackPanel>
@@ -238,7 +263,17 @@
                             </Grid></Border>
                         </StackPanel>
                     </StackPanel>
-                    <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
+                </ScrollViewer>
+            </DockPanel>
+            <DockPanel x:Name="SettingsView" Style="{StaticResource PageLayer}">
+                <TextBlock Style="{StaticResource PageHeading}" Text="{Binding Content, ElementName=SettingsNav}"/>
+                <Grid x:Name="SettingsFooter" DockPanel.Dock="Bottom" Margin="0,18,18,0">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <TextBlock x:Name="SettingsSaveStatus" Text="修改后保存设置。" Style="{StaticResource Secondary}" VerticalAlignment="Center" Margin="0,0,16,0"/>
+                    <Button x:Name="SaveGeneral" Grid.Column="1" Style="{StaticResource Primary}" Content="保存设置" Click="SaveGeneralClicked"/>
+                </Grid>
+                <ScrollViewer x:Name="SettingsScroll" Style="{StaticResource PageViewer}">
+                    <StackPanel x:Name="SettingsPage">
                         <StackPanel x:Name="StartupOptions">
                             <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <StackPanel Margin="0,0,20,0" VerticalAlignment="Center"><TextBlock Text="启动后自动连接"/><TextBlock Text="打开 VMNotify 时，自动连接上次配置的虚拟机。" Style="{StaticResource Secondary}"/></StackPanel><CheckBox x:Name="AutoConnectInput" Grid.Column="1" Style="{StaticResource Switch}" AutomationProperties.Name="启动后自动连接"/>
@@ -290,8 +325,12 @@
                             <TextBlock x:Name="CalendarNextText" Style="{StaticResource Secondary}"/>
                         </StackPanel></Border>
                     </StackPanel>
-
-                    <StackPanel x:Name="AppsPage" Visibility="Collapsed">
+                </ScrollViewer>
+            </DockPanel>
+            <DockPanel x:Name="AppsView" Style="{StaticResource PageLayer}">
+                <TextBlock Style="{StaticResource PageHeading}" Text="{Binding Content, ElementName=AppsNav}"/>
+                <ScrollViewer x:Name="AppsScroll" Style="{StaticResource PageViewer}">
+                    <StackPanel x:Name="AppsPage">
                         <StackPanel x:Name="AppTools">
                             <TextBlock Text="为每个应用选择通知条件：闪烁、颜色、图标状态或图标名称；状态解除后停止提醒。" Style="{StaticResource Secondary}" Margin="0,0,0,12"/>
                             <Border Style="{StaticResource Card}" Background="{DynamicResource InfoBackground}" Margin="0,0,0,18">
@@ -333,7 +372,12 @@
                             </Grid></Border>
                         </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
                     </StackPanel>
-                    <StackPanel x:Name="AboutPage" Visibility="Collapsed">
+                </ScrollViewer>
+            </DockPanel>
+            <DockPanel x:Name="AboutView" Style="{StaticResource PageLayer}">
+                <TextBlock Style="{StaticResource PageHeading}" Text="{Binding Content, ElementName=AboutNav}"/>
+                <ScrollViewer x:Name="AboutScroll" Style="{StaticResource PageViewer}">
+                    <StackPanel x:Name="AboutPage">
                         <Border x:Name="AboutDetails" Style="{StaticResource Card}"><StackPanel>
                             <TextBlock Text="VMNotify" FontSize="22" FontWeight="SemiBold"/>
                             <TextBlock Text="将虚拟机应用提醒转发到 Windows。" Style="{StaticResource Secondary}" Margin="0,6,0,12"/>
@@ -354,19 +398,12 @@
                             <TextBlock Text="下载校验完成后自动打开升级向导并退出当前程序。下次启动时自动清理之前下载的安装包。" Style="{StaticResource Secondary}" Margin="0,10,0,0"/>
                         </StackPanel>
                     </StackPanel>
-                </Grid>
-            </ScrollViewer>
-            <ContentControl x:Name="RulesHost" Grid.Row="1" Margin="0,0,18,0" Visibility="Collapsed"/>
-            <Grid x:Name="SettingsFooter" Grid.Row="2" Margin="0,18,18,0" Visibility="Collapsed">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <TextBlock x:Name="SettingsSaveStatus" Text="修改后保存设置。" Style="{StaticResource Secondary}" VerticalAlignment="Center" Margin="0,0,16,0"/>
-                <Button x:Name="SaveGeneral" Grid.Column="1" Style="{StaticResource Primary}" Content="保存设置" Click="SaveGeneralClicked"/>
-            </Grid>
-            <Grid x:Name="ConnectionFooter" Grid.Row="2" Margin="0,18,18,0" Visibility="Collapsed">
-                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <TextBlock Text="使用 SSH 密钥登录；首次连接会弹窗请求确认主机指纹。" Style="{StaticResource Secondary}" VerticalAlignment="Center" Margin="0,0,16,0"/>
-                <Button x:Name="SaveConnect" Grid.Column="1" HorizontalAlignment="Right" Style="{StaticResource Primary}" Content="保存并连接" Click="ConnectClicked"/>
-            </Grid>
+                </ScrollViewer>
+            </DockPanel>
+            <DockPanel x:Name="RulesView" Style="{StaticResource PageLayer}">
+                <TextBlock Style="{StaticResource PageHeading}" Text="应用管理 / 通知规则"/>
+                <ContentControl x:Name="RulesHost" Margin="0,0,18,0"/>
+            </DockPanel>
         </Grid>
     </Grid>
 </Window>

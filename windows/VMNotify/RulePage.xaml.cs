@@ -9,8 +9,8 @@ namespace VMNotify;
 
 public partial class RulePage : System.Windows.Controls.UserControl
 {
-    private readonly Func<IconObservation[]> readIcons;
-    private readonly Func<RecordedIcon[]> readHistory;
+    private Func<IconObservation[]> readIcons = () => [];
+    private Func<RecordedIcon[]> readHistory = () => [];
     private RecordedIcon[] displayedHistory = [];
     private (string? Fingerprint, string Target, RuleCondition Condition)? historySelection;
     private readonly DispatcherTimer refresh = new() { Interval = TimeSpan.FromMilliseconds(500) };
@@ -24,19 +24,29 @@ public partial class RulePage : System.Windows.Controls.UserControl
     private sealed record ConditionChoice(RuleCondition Value, string Label) { public override string ToString() => Label; }
     private RuleCondition Condition => ConditionInput.SelectedValue is RuleCondition value ? value : RuleCondition.Default;
     private IconObservation? Current => icons.FirstOrDefault(i => i.InstanceId == InstanceInput.SelectedValue as string);
-    internal RulePage(string name, NotificationRule? rule, Func<IconObservation[]> readIcons, Func<RecordedIcon[]> readHistory)
+    internal RulePage()
     {
-        this.readIcons = readIcons;
-        this.readHistory = readHistory;
         InitializeComponent();
-        AppTitle.Text = name + " · 通知规则";
-        rule ??= new();
         ConditionInput.DisplayMemberPath = "Label";
         ConditionInput.SelectedValuePath = "Value";
-        ConditionInput.ItemsSource = Enum.GetValues<RuleCondition>()
-            .Where(c => c is not (RuleCondition.Colorful or RuleCondition.Grayscale) || c == rule.Condition)
-            .Select(c => new ConditionChoice(c, new NotificationRule { Condition = c }.Description
-                + (c is RuleCondition.Colorful or RuleCondition.Grayscale ? "（旧版规则）" : ""))).ToArray();
+        InitializeRule("", null, readIcons, readHistory);
+        refresh.Tick += (_, _) => Refresh();
+        IsVisibleChanged += (_, _) => refresh.IsEnabled = initialized && IsVisible;
+        Unloaded += (_, _) => refresh.Stop();
+    }
+
+    internal void InitializeRule(string name, NotificationRule? rule, Func<IconObservation[]> readIcons, Func<RecordedIcon[]> readHistory)
+    {
+        initialized = false;
+        this.readIcons = readIcons;
+        this.readHistory = readHistory;
+        AppTitle.Text = name + " · 通知规则";
+        rule ??= new();
+        if (ConditionInput.ItemsSource == null || rule.Condition is RuleCondition.Colorful or RuleCondition.Grayscale)
+            ConditionInput.ItemsSource = Enum.GetValues<RuleCondition>()
+                .Where(c => c is not (RuleCondition.Colorful or RuleCondition.Grayscale) || c == rule.Condition)
+                .Select(c => new ConditionChoice(c, new NotificationRule { Condition = c }.Description
+                    + (c is RuleCondition.Colorful or RuleCondition.Grayscale ? "（旧版规则）" : ""))).ToArray();
         ConditionInput.SelectedValue = rule.Condition;
         TargetInput.Text = rule.Target; ToleranceInput.Text = rule.Tolerance.ToString();
         HoldInput.Text = rule.HoldSeconds.ToString(); RepeatInput.Text = rule.RepeatSeconds.ToString();
@@ -44,8 +54,7 @@ public partial class RulePage : System.Windows.Controls.UserControl
         InitialInput.IsChecked = rule.NotifyInitial; MessageInput.Text = rule.Message;
         FlashingInput.IsChecked = rule.FlashingNotification;
         initialized = true; UpdateCondition(); Refresh();
-        refresh.Tick += (_, _) => Refresh();
-        Loaded += (_, _) => refresh.Start(); Unloaded += (_, _) => refresh.Stop();
+        refresh.IsEnabled = IsVisible;
     }
     private void Refresh()
     {

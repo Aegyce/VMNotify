@@ -6,9 +6,20 @@ namespace VMNotify;
 
 public partial class MainWindow
 {
+    private RulePage? preparedRule;
+
+    private void PrepareRule()
+    {
+        if (RulesHost.Content != null || transition != null || !AppItems.HasItems || !IsVisible || quitting) return;
+        RulesView.Visibility = Visibility.Hidden;
+        RulesHost.Content = preparedRule = new RulePage();
+    }
+
     private RulePage OpenRules(string id, string name, Func<IconObservation[]> readIcons)
     {
-        var page = new RulePage(name, saved.Rules.GetValueOrDefault(id), readIcons, () => ReadIconHistory(id, readIcons));
+        var page = preparedRule ?? new RulePage();
+        preparedRule = null;
+        page.InitializeRule(name, saved.Rules.GetValueOrDefault(id), readIcons, () => ReadIconHistory(id, readIcons));
         page.BackRequested += () => SelectPage(2);
         page.SaveRequested += rule => {
             var previous = saved;
@@ -48,7 +59,8 @@ public partial class MainWindow
         var windowCount = System.Windows.Application.Current.Windows.Count;
         var page = OpenRules(previewId, "aTrustTray2", () => [icon]);
         try {
-            var newPage = new RulePage("测试", null, () => [icon], () => []);
+            var newPage = new RulePage();
+            newPage.InitializeRule("测试", null, () => [icon], () => []);
             if (newPage.FlashingInput.IsChecked == true) throw new InvalidOperationException("Flashing mode must be opt-in");
             newPage.ConditionInput.SelectedValue = RuleCondition.Grayscale;
             if (newPage.ConditionInput.SelectedIndex >= 0) throw new InvalidOperationException("New rules must not offer legacy grayscale condition");
@@ -88,7 +100,7 @@ public partial class MainWindow
                 if (condition == RuleCondition.IconDiffers && page.TargetInput.Text != icon.Fingerprint) throw new InvalidOperationException("Record icon state failed");
                 Width = condition == RuleCondition.Color ? 900 : 1024;
                 UpdateLayout(); await Task.Delay(100);
-                if (System.Windows.Application.Current.Windows.Count != windowCount || RulesHost.Visibility != Visibility.Visible || PageScroll.Visibility != Visibility.Collapsed)
+                if (System.Windows.Application.Current.Windows.Count != windowCount || !RulesHost.IsVisible || AppsScroll.IsVisible)
                     throw new InvalidOperationException("Rules must stay inside the main window");
                 if (page.LiveImage.Source == null || page.MissingImage.Visibility != Visibility.Collapsed) throw new InvalidOperationException("Unnamed icons must show their image");
                 if (page.ColorSwatches.Visibility != (condition == RuleCondition.Color ? Visibility.Visible : Visibility.Collapsed))
@@ -126,7 +138,7 @@ public partial class MainWindow
             using (var output = System.IO.File.Create(System.IO.Path.Combine(directory, $"rules-flashing-{(light ? "light" : "dark")}.png"))) flashingEncoder.Save(output);
             page.SaveButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             if (RulesHost.Content != null || saved.Rules[previewId].SampleMilliseconds != 1000
-                || !saved.Rules[previewId].FlashingNotification || saved.Rules[previewId].RepeatSeconds != 60 || AppsPage.Visibility != Visibility.Visible)
+                || !saved.Rules[previewId].FlashingNotification || saved.Rules[previewId].RepeatSeconds != 60 || !AppsPage.IsVisible)
                 throw new InvalidOperationException("Saving must apply the rule and return to apps");
             page = OpenRules(previewId, "aTrustTray2", () => [icon]); page.HoldInput.Text = "999";
             if (page.FlashingInput.IsChecked != true) throw new InvalidOperationException("Saved flashing mode must be checked when reopened");
@@ -137,7 +149,7 @@ public partial class MainWindow
             if (saved.Rules.ContainsKey(previewId) || RulesHost.Content != null) throw new InvalidOperationException("Reset must remove the saved rule");
             OpenRules(previewId, "aTrustTray2", () => [icon]);
             AppsNav.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-            if (RulesHost.Content != null || AppsPage.Visibility != Visibility.Visible)
+            if (RulesHost.Content != null || !AppsPage.IsVisible)
                 throw new InvalidOperationException("Clicking the selected Apps tab must return from rules");
         } finally { saved = before; receiver.SetRules(saved.Rules); Width = 1024; SelectPage(2); }
     }
