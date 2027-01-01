@@ -11,7 +11,8 @@ public partial class RulePage : System.Windows.Controls.UserControl
 {
     private readonly Func<IconObservation[]> readIcons;
     private readonly Func<RecordedIcon[]> readHistory;
-    private string historySignature = "";
+    private RecordedIcon[] displayedHistory = [];
+    private (string? Fingerprint, string Target, RuleCondition Condition)? historySelection;
     private readonly DispatcherTimer refresh = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private IconObservation[] icons = [];
     private string[] displayedColors = [];
@@ -62,9 +63,10 @@ public partial class RulePage : System.Windows.Controls.UserControl
     private void ShowHistory()
     {
         var history = readHistory();
-        var signature = string.Join("|", history.Select(i => i.Fingerprint + i.Image.ArgbHex)) + "|" + Current?.Fingerprint + "|" + TargetInput.Text + Condition;
-        if (signature == historySignature) return;
-        historySignature = signature;
+        var selection = (Current?.Fingerprint, TargetInput.Text, Condition);
+        if (selection == historySelection && history.AsSpan().SequenceEqual(displayedHistory)) return;
+        historySelection = selection;
+        displayedHistory = history;
         IconStates.Children.Clear();
         HistoryEmpty.Visibility = history.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         for (int index = 0; index < history.Length; index++) {

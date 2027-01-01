@@ -28,23 +28,41 @@ internal static class TimingTests
         Check(!new Settings().ScheduleEnabled, "schedule must opt in");
         var clock = new Clock(); var r = new Receiver(clock); var ev = new AgentEvent("attention", "lanxin", "蓝信");
         r.SetEnabledApps(["lanxin"]); r.ApplyAttention(ev);
-        Check(r.Notifications.Reader.TryRead(out var initial) && r.ShouldDisplay(initial), "initial notification");
+        Check(r.TryReadNotification(out var initial) && r.ShouldDisplay(initial), "initial notification");
         r.MarkDelivered(initial!);
         clock.Advance(TimeSpan.FromMilliseconds(179999)); r.QueueReminders();
-        Check(!r.Notifications.Reader.TryRead(out _), "no early repeat");
+        Check(!r.TryReadNotification(out _), "no early repeat");
         clock.Advance(TimeSpan.FromMilliseconds(1)); r.QueueReminders();
-        Check(r.Notifications.Reader.TryRead(out var repeat) && repeat.Kind == "reminder" && r.ShouldDisplay(repeat), "three minute repeat");
+        Check(r.TryReadNotification(out var repeat) && repeat.Kind == "reminder" && r.ShouldDisplay(repeat), "three minute repeat");
         r.MarkDelivered(repeat!); r.QueueReminders();
-        Check(!r.Notifications.Reader.TryRead(out _), "no duplicate on next tick");
+        Check(!r.TryReadNotification(out _), "no duplicate on next tick");
         clock.Advance(TimeSpan.FromMinutes(3)); r.QueueReminders();
-        Check(r.Notifications.Reader.TryRead(out var stale), "second repeat");
+        Check(r.TryReadNotification(out var stale), "second repeat");
         r.ApplyAttention(ev with { Kind = "cleared" });
         Check(!r.ShouldDisplay(stale!), "queued repeat invalid after cleared");
         clock.Advance(TimeSpan.FromMinutes(10)); r.QueueReminders();
-        Check(!r.Notifications.Reader.TryRead(out _), "no repeats after cleared");
-        r.ApplyAttention(ev); r.Notifications.Reader.TryRead(out _); r.SetEnabledApps([]);
+        Check(!r.TryReadNotification(out _), "no repeats after cleared");
+        r.ApplyAttention(ev); r.TryReadNotification(out _); r.SetEnabledApps([]);
         clock.Advance(TimeSpan.FromMinutes(3)); r.QueueReminders();
-        Check(!r.Notifications.Reader.TryRead(out _), "disabled app no repeats");
+        Check(!r.TryReadNotification(out _), "disabled app no repeats");
+        // Multiple applications may fire before the UI's next 200 ms tick.
+        var ids = Enumerable.Range(0, 64).Select(i => $"app{i}").ToArray();
+        r.SetEnabledApps(ids);
+        r.ApplyAttention(ev with { Kind = "cleared" });
+        foreach (var id in ids) r.ApplyAttention(ev with { AppId = id });
+        clock.Advance(TimeSpan.FromMinutes(3)); r.QueueReminders();
+        foreach (var id in ids) Check(r.TryReadNotification(out var queued) && queued.AppId == id
+            && queued.Kind == "attention" && r.ShouldDisplay(queued), "one first alert per app in arrival order");
+        Check(!r.TryReadNotification(out _), "only one outstanding token per application");
+
+        var replay = new Receiver(clock);
+        replay.SetEnabledApps(["lanxin"]);
+        replay.ApplyLegacyAttention(ev);
+        Check(replay.TryReadNotification(out var original), "legacy token");
+        replay.SetRules(new() { ["lanxin"] = new() });
+        replay.SetRules(new());
+        Check(!replay.ShouldDisplay(original!) && replay.TryReadNotification(out var fresh) && replay.ShouldDisplay(fresh),
+            "restoring a rule cannot revive the old token");
         Console.WriteLine("PASS: daily/overnight schedules and three-minute reminder timing, cancellation and opt-out.");
     }
 }

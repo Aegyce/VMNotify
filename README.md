@@ -128,6 +128,8 @@ exec "$HOME/.local/bin/vmnotify-agent" --config "$HOME/.config/vmnotify/apps.jso
 
 ## 构建与验证
 
+Linux 采集端通过 zbus 复用会话总线，直接订阅信号和读取类型化属性。验证范围、反例和性能测试见[运行时不变量与性能验证](docs/invariants.md)。
+
 ```powershell
 cargo test --workspace --locked
 cargo fmt --all -- --check

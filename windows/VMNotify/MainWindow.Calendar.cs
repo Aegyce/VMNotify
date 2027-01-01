@@ -29,7 +29,7 @@ public partial class MainWindow
                 RefreshCalendarStatus();
             } catch (ArgumentException) { RefreshCalendarStatus(); }
         };
-        if (!previewMode) calendarTimer.Start();
+        if (!previewMode && saved.CalendarAutoUpdate) calendarTimer.Start();
     }
 
     private void RefreshCalendarStatus()

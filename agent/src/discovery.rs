@@ -1,9 +1,17 @@
 use crate::{
     adapters::{automatic_app, App},
-    call, quoted,
+    icon::Pixmaps,
 };
-use anyhow::Result;
-use std::collections::HashMap;
+use anyhow::{ensure, Result};
+use serde::de::DeserializeOwned;
+use std::{collections::HashMap, time::Duration};
+use tokio::time::timeout;
+use zbus::{
+    fdo::DBusProxy,
+    zvariant::{as_value, Type},
+    Connection,
+};
+pub const ITEM: &str = "org.kde.StatusNotifierItem";
 
 #[derive(Clone)]
 pub struct Instance {
@@ -29,93 +37,91 @@ pub fn address(item: &str) -> Option<(&str, &str)> {
     Some((service, path))
 }
 
-pub async fn property(owner: &str, path: &str, name: &str) -> Result<String> {
-    call(
-        owner,
-        path,
-        "org.freedesktop.DBus.Properties.Get",
-        &["org.kde.StatusNotifierItem", name],
-    )
-    .await
+async fn property_body(
+    bus: &Connection,
+    owner: &str,
+    path: &str,
+    interface: &str,
+    name: &str,
+) -> Result<zbus::message::Body> {
+    let reply = bus
+        .call_method(
+            Some(owner),
+            path,
+            Some("org.freedesktop.DBus.Properties"),
+            "Get",
+            &(interface, name),
+        )
+        .await?;
+    let body = reply.body();
+    ensure!(
+        body.len() <= 1024 * 1024,
+        "D-Bus response exceeds size limit"
+    );
+    Ok(body)
 }
 
-// gdbus prints GVariant strings using either quote style and backslash escapes.
-pub fn variant_string(text: &str) -> Option<String> {
-    let start = text.find(['\'', '"'])?;
-    let quote = text.as_bytes()[start] as char;
-    let mut out = String::new();
-    let mut chars = text[start + 1..].chars();
-    while let Some(c) = chars.next() {
-        if c == quote {
-            return Some(out);
+async fn get<T: Type + DeserializeOwned>(
+    bus: &Connection,
+    owner: &str,
+    path: &str,
+    interface: &str,
+    name: &str,
+) -> Result<T> {
+    let body = property_body(bus, owner, path, interface, name).await?;
+    Ok(body.deserialize::<as_value::Deserialize<T>>()?.0)
+}
+
+// Keep the same source selection as the 1 MiB text limit. A byte occupied
+// six characters in the old array notation; large theme icons must still use IconName.
+pub async fn pixmaps(bus: &Connection, owner: &str, path: &str) -> Result<Pixmaps> {
+    let body = property_body(bus, owner, path, ITEM, "IconPixmap").await?;
+    // Borrow each byte array from the reply. Discard oversized inputs before copying.
+    let images = body
+        .deserialize::<as_value::Deserialize<Vec<(i32, i32, &[u8])>>>()?
+        .0;
+    let size = images.iter().fold(11, |size, (w, h, data)| {
+        size + 8 + w.to_string().len() + h.to_string().len() + 6 * data.len()
+    });
+    ensure!(size <= 1024 * 1024, "IconPixmap exceeds sampling budget");
+    Ok(images
+        .into_iter()
+        .map(|(w, h, data)| (w, h, data.to_vec()))
+        .collect())
+}
+
+impl Instance {
+    pub async fn read(&self, bus: &Connection, enabled: bool, name: &str) -> Option<String> {
+        if !enabled {
+            return None;
         }
-        if c == '\\' {
-            out.push(match chars.next()? {
-                'n' => '\n',
-                'r' => '\r',
-                't' => '\t',
-                c => c,
-            });
-        } else {
-            out.push(c);
-        }
+        get(bus, &self.owner, &self.path, ITEM, name).await.ok()
     }
-    None
 }
 
-pub fn has_pixels(text: &str) -> bool {
-    // Empty a(iiay) is not a usable source of icon changes.
-    text.len() <= 1024 * 1024
-        && text.contains('[')
-        && text.contains("(")
-        && text
-            .split('[')
-            .nth(1)
-            .is_some_and(|s| s.trim_start().starts_with('('))
-}
-
-async fn probe(item: String, apps: Vec<App>) -> Option<Instance> {
-    let (service, path) = address(&item)?;
-    let owner = call(
-        "org.freedesktop.DBus",
-        "/org/freedesktop/DBus",
-        "org.freedesktop.DBus.GetNameOwner",
-        &[service],
-    )
-    .await
-    .ok()?;
-    let owner = variant_string(&owner)?;
-    let pid = call(
-        "org.freedesktop.DBus",
-        "/org/freedesktop/DBus",
-        "org.freedesktop.DBus.GetConnectionUnixProcessID",
-        &[&owner],
-    )
-    .await
-    .ok()?;
-    let pid = pid
-        .split(|c: char| !c.is_ascii_digit())
-        .rfind(|s| !s.is_empty())?;
+async fn probe(bus: &Connection, item: &str, apps: &[App]) -> Option<Instance> {
+    let (service, path) = address(item)?;
+    let dbus = DBusProxy::new(bus).await.ok()?;
+    let owner = dbus.get_name_owner(service.try_into().ok()?).await.ok()?;
+    let pid = dbus
+        .get_connection_unix_process_id(owner.as_ref().into())
+        .await
+        .ok()?;
+    let owner = owner.to_string();
     let comm = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
     let comm = comm.trim();
     let (pixels, icon_name, status, id) = tokio::join!(
-        property(&owner, path, "IconPixmap"),
-        property(&owner, path, "IconName"),
-        property(&owner, path, "Status"),
-        property(&owner, path, "Id")
+        pixmaps(bus, &owner, path),
+        get::<String>(bus, &owner, path, ITEM, "IconName"),
+        get::<String>(bus, &owner, path, ITEM, "Status"),
+        get::<String>(bus, &owner, path, ITEM, "Id")
     );
-    // Readable-but-empty icons can become available after the first notification.
     let reads_pixels = pixels.is_ok();
     let reads_name = icon_name.is_ok();
-    let pixels = pixels.as_ref().is_ok_and(|s| has_pixels(s));
-    let icon_name = icon_name
-        .ok()
-        .and_then(|s| variant_string(&s))
-        .is_some_and(|s| !s.is_empty());
-    let status = status
-        .ok()
-        .and_then(|s| variant_string(&s))
-        .is_some_and(|s| matches!(s.as_str(), "Passive" | "Active" | "NeedsAttention"));
+    let pixels = pixels.is_ok_and(|p| !p.is_empty());
+    let icon_name = icon_name.is_ok_and(|s| !s.is_empty());
+    let status =
+        status.is_ok_and(|s| matches!(s.as_str(), "Passive" | "Active" | "NeedsAttention"));
     if !pixels && !icon_name && !status {
         return None;
     }
@@ -134,7 +140,6 @@ async fn probe(item: String, apps: Vec<App>) -> Option<Instance> {
                 .unwrap_or_default();
             let name = id
                 .ok()
-                .and_then(|s| variant_string(&s))
                 .filter(|s| !s.trim().is_empty())
                 .unwrap_or_else(|| comm.into());
             automatic_app(&executable, comm, &name)
@@ -149,31 +154,28 @@ async fn probe(item: String, apps: Vec<App>) -> Option<Instance> {
     })
 }
 
-pub async fn discover(apps: &[App]) -> Result<HashMap<String, Instance>> {
-    let items = call(
-        "org.kde.StatusNotifierWatcher",
+pub async fn discover(bus: &Connection, apps: &[App]) -> Result<HashMap<String, Instance>> {
+    use futures_util::{stream, StreamExt};
+    let watcher = "org.kde.StatusNotifierWatcher";
+    let items: Vec<String> = get(
+        bus,
+        watcher,
         "/StatusNotifierWatcher",
-        "org.freedesktop.DBus.Properties.Get",
-        &[
-            "org.kde.StatusNotifierWatcher",
-            "RegisteredStatusNotifierItems",
-        ],
+        watcher,
+        "RegisteredStatusNotifierItems",
     )
     .await?;
-    let mut probes = tokio::task::JoinSet::new();
-    for item in quoted(&items).take(64) {
-        let apps = apps.to_vec();
-        let item = item.to_owned();
-        probes.spawn(async move {
-            tokio::time::timeout(std::time::Duration::from_secs(10), probe(item, apps))
+    let mut probes = stream::iter(items.into_iter().take(64))
+        .map(|item| async move {
+            timeout(Duration::from_secs(10), probe(bus, &item, apps))
                 .await
                 .ok()
                 .flatten()
-        });
-    }
+        })
+        .buffer_unordered(64);
     let mut found = HashMap::new();
-    while let Some(result) = probes.join_next().await {
-        if let Ok(Some(instance)) = result {
+    while let Some(result) = probes.next().await {
+        if let Some(instance) = result {
             found.insert(instance_key(&instance.owner, &instance.path), instance);
         }
     }
@@ -188,16 +190,6 @@ mod tests {
         assert_eq!(address(":1.4"), Some((":1.4", "/StatusNotifierItem")));
         assert_eq!(address(":1.4/custom/icon"), Some((":1.4", "/custom/icon")));
         assert_ne!(instance_key(":1.4", "/one"), instance_key(":1.4", "/two"));
-    }
-    #[test]
-    fn parses_properties_without_accepting_empty_icons() {
-        assert_eq!(
-            variant_string("(<'NeedsAttention'>,)"),
-            Some("NeedsAttention".into())
-        );
-        assert_eq!(variant_string("(<\"A's app\">,)"), Some("A's app".into()));
-        assert!(!has_pixels("(<@a(iiay) []>,)"));
-        assert!(has_pixels("(<[(16, 16, [byte 0x00])]>,)"));
     }
     #[test]
     fn identity_survives_restart_and_inventory_deduplicates_instances() {

@@ -1,6 +1,6 @@
 """Private D-Bus integration: discovery without configuration and aggregate attention.
 
-Requires python3-dbus, python3-gi, dbus-daemon and gdbus.
+Requires python3-dbus, python3-gi and dbus-daemon.
 Usage: python3 scripts/test-auto-discovery.py /path/to/vmnotify-agent [--icon-name]
 """
 import json
@@ -50,7 +50,9 @@ def main():
                     return dbus.String("chat-" + str(self.pixel) if "--icon-name" in sys.argv else "", variant_level=1)
                 if prop == "IconPixmap":
                     if "--icon-name" in sys.argv:
-                        return dbus.Array([], signature="(iiay)", variant_level=1)
+                        # The first item has a valid but over-budget image alongside its name.
+                        images = [(220, 220, dbus.ByteArray(bytes([255, 255, 0, 0]) * (220 * 220)))] if self is first else []
+                        return dbus.Array(images, signature="(iiay)", variant_level=1)
                     return dbus.Array([(1, 1, dbus.ByteArray(bytes([255, self.pixel, 0, 0])))],
                                       signature="(iiay)", variant_level=1)
                 raise dbus.exceptions.DBusException("unsupported")

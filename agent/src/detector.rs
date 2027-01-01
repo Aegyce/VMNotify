@@ -31,37 +31,21 @@ impl IconChanges {
 /// Detect sustained flashing, not individual icon redraws. State is constant-sized.
 #[derive(Default)]
 pub struct Detector {
-    first: Option<Instant>,
     last: Option<Instant>,
-    count: u8,
     active: bool,
 }
 
 impl Detector {
     pub fn pulse(&mut self, now: Instant) -> bool {
-        if self
-            .last
-            .is_some_and(|t| now.duration_since(t) < Duration::from_millis(150))
-        {
+        let gap = self.last.map(|t| now.duration_since(t));
+        if gap.is_some_and(|d| d < Duration::from_millis(150)) {
             return false;
         }
         self.last = Some(now);
-        if self.active {
-            return false;
-        }
-        if self
-            .first
-            .is_none_or(|t| now.duration_since(t) > Duration::from_millis(1100))
-        {
-            self.first = Some(now);
-            self.count = 0;
-        }
-        self.count += 1;
-        if self.count >= 2 {
-            self.active = true;
-            return true;
-        }
-        false
+        // While inactive, there can only be one accepted pulse in the window.
+        let start = !self.active && gap.is_some_and(|d| d <= Duration::from_millis(1100));
+        self.active |= start;
+        start
     }
 
     pub fn tick(&mut self, now: Instant) -> bool {

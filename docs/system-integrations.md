@@ -9,7 +9,7 @@
 | Windows 托盘、窗口、退出 | 保留 NotifyIcon、WPF SystemCommands、公开窗口消息和 Restart Manager 会话关闭消息；托盘图标与消息通知各司其职。 | [NotifyIcon](https://learn.microsoft.com/dotnet/api/system.windows.forms.notifyicon)、[WM_ENDSESSION](https://learn.microsoft.com/windows/win32/shutdown/wm-endsession) |
 | 登录启动 | 保留当前用户 Run 键。这是 Win32 正式支持的登录启动机制，不是未公开注册表技巧。 | [Run and RunOnce Registry Keys](https://learn.microsoft.com/windows/win32/setupapi/run-and-runonce-registry-keys) |
 | SSH 与主机确认 | 保留 Windows OpenSSH、StrictHostKeyChecking、known_hosts 和 SSH_ASKPASS；不跳过主机校验，不模拟输入。命名管道只传递用户确认。 | [OpenSSH ssh](https://man.openbsd.org/ssh)、[ssh_config](https://man.openbsd.org/ssh_config) |
-| Linux 托盘采集 | 保留 StatusNotifierItem/Watcher 与 D-Bus Properties 接口；gdbus 和 dbus-monitor 是公开工具，GVariant 和 profile 输出均有文档。保留输出限制、超时及采样测试。 | [StatusNotifierItem](https://www.freedesktop.org/wiki/Specifications/StatusNotifierItem/)、[GVariant 文本格式](https://docs.gtk.org/glib/gvariant-text-format.html)、[dbus-monitor](https://dbus.freedesktop.org/doc/dbus-monitor.1.html) |
+| Linux 托盘采集 | 通过 zbus 共用会话总线连接，订阅 StatusNotifierItem 信号并直接读取 Watcher 和图标属性。限制响应大小和等待时间，按应用合并高频信号。 | [StatusNotifierItem](https://www.freedesktop.org/wiki/Specifications/StatusNotifierItem/)、[D-Bus Properties](https://dbus.freedesktop.org/doc/dbus-specification.html#standard-interfaces-properties) |
 | Linux 主题图标 | 保留 GTK IconTheme / GdkPixbuf 公开 API；缺少可选依赖时不伪造图像，按协议支持降级为名称/占位图。 | [GTK IconTheme](https://docs.gtk.org/gtk3/class.IconTheme.html) |
 | GitHub 更新 | 保留官方 releases/latest 重定向与 release 附件链接；不抓取 HTML、不调用第三方镜像、不需要令牌。独立校验 SHA-256 与大小。 | [GitHub Linking to releases](https://docs.github.com/repositories/releasing-projects-on-github/linking-to-releases) |
 | 工作日日历 | 保留政府公布的年度安排；没有数据的年份明确报错，不猜测调休。 | [日历来源](china-work-calendar.md) |

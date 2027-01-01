@@ -14,16 +14,16 @@ internal static class FlashingTests
         AgentEvent Sample(IconObservation icon) => new("heartbeat", "lanxin", "蓝信", Icon: icon);
         receiver.SetEnabledApps(["lanxin"]); receiver.SetRules(new() { ["lanxin"] = rule });
         receiver.ApplyObservation(Sample(alert));
-        Check(receiver.Notifications.Reader.TryRead(out var first) && receiver.ShouldDisplay(first), "initial flashing frame notifies");
+        Check(receiver.TryReadNotification(out var first) && receiver.ShouldDisplay(first), "initial flashing frame notifies");
         // Delivery time, rather than sampling or frame transitions, starts the interval.
         clock.Advance(TimeSpan.FromSeconds(1)); receiver.MarkDelivered(first!);
         for (int i = 1; i <= 39; i++) {
             clock.Advance(TimeSpan.FromMilliseconds(250));
             receiver.ApplyObservation(Sample(i % 2 == 0 ? alert : normal)); receiver.QueueReminders();
-            Check(receiver.ShouldDisplay(first!) && !receiver.Notifications.Reader.TryRead(out _), "alternating frames must not restart or bypass repeat interval");
+            Check(receiver.ShouldDisplay(first!) && !receiver.TryReadNotification(out _), "alternating frames must not restart or bypass repeat interval");
         }
         clock.Advance(TimeSpan.FromMilliseconds(250)); receiver.ApplyObservation(Sample(normal)); receiver.QueueReminders();
-        Check(receiver.Notifications.Reader.TryRead(out var repeat) && repeat.Kind == "reminder" && receiver.ShouldDisplay(repeat), "flashing uses the existing ten-second interval");
+        Check(receiver.TryReadNotification(out var repeat) && repeat.Kind == "reminder" && receiver.ShouldDisplay(repeat), "flashing uses the existing ten-second interval");
         Check(repeat!.Message == "蓝信 图标变为彩色", "a temporary normal frame must not rewrite flashing reminder text");
         receiver.MarkDelivered(repeat!);
         receiver.ApplyObservation(Sample(alert));
@@ -32,17 +32,17 @@ internal static class FlashingTests
         clock.Advance(TimeSpan.FromMilliseconds(1)); receiver.ApplyObservation(Sample(normal));
         Check(!receiver.ShouldDisplay(repeat!), "three seconds of confirmed normal ends the round");
         receiver.ApplyObservation(Sample(alert));
-        Check(receiver.Notifications.Reader.TryRead(out var next) && next.Kind == "attention", "confirmed recovery permits a new round immediately");
+        Check(receiver.TryReadNotification(out var next) && next.Kind == "attention", "confirmed recovery permits a new round immediately");
 
         receiver.SetRules(new() { ["lanxin"] = rule with { RepeatSeconds = 0 } });
-        while (receiver.Notifications.Reader.TryRead(out _)) { }
+        while (receiver.TryReadNotification(out _)) { }
         for (int i = 0; i < 200; i++) {
             clock.Advance(TimeSpan.FromMilliseconds(250)); receiver.ApplyObservation(Sample(i % 2 == 0 ? alert : normal)); receiver.QueueReminders();
         }
-        Check(!receiver.Notifications.Reader.TryRead(out _), "zero interval is one notification per flashing round");
+        Check(!receiver.TryReadNotification(out _), "zero interval is one notification per flashing round");
         receiver.ApplyObservation(Sample(alert with { Fingerprint = null }));
         receiver.ApplyObservation(Sample(alert));
-        Check(receiver.Notifications.Reader.TryRead(out next), "unknown telemetry ends round rather than masking data loss");
+        Check(receiver.TryReadNotification(out next), "unknown telemetry ends round rather than masking data loss");
         receiver.ApplyObservation(Sample(alert with { Removed = true }));
         Check(!receiver.ShouldDisplay(next!), "removed icon immediately cancels the round");
 

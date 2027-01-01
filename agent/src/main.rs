@@ -3,20 +3,20 @@ mod detector;
 mod discovery;
 mod icon;
 mod theme_icon;
-use discovery::{discover, instance_key, property, variant_string, Instance};
+use discovery::{discover, instance_key, Instance};
+use futures_util::StreamExt;
+use zbus::{Connection, MatchRule, MessageStream};
 
-use adapters::{App, AttentionDetector, AvailableApp};
+use adapters::{App, AvailableApp};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     hash::{Hash, Hasher},
-    process::Stdio,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::Command,
+    io::AsyncWriteExt,
     time::{interval, timeout},
 };
 
@@ -30,26 +30,28 @@ struct Config {
 
 struct Tracked {
     app: App,
-    detector: Box<dyn AttentionDetector>,
+    detector: detector::Detector,
     icon: detector::IconChanges,
     sample: tokio::sync::mpsc::Sender<()>,
-    active: bool,
-    status_active: bool,
+    interval: Duration,
     flashing: bool,
     features: icon::Features,
     last_observation: Option<Instant>,
     observed_flashing: bool,
     observed_attention: Option<bool>,
     next_sample: Instant,
-    _worker: AbortOnDrop,
+    worker: AbortOnDrop,
 }
 
 impl Tracked {
-    fn request_sample(&mut self, now: Instant, milliseconds: u64) {
+    fn active(&self) -> bool {
+        self.flashing || self.observed_attention == Some(true)
+    }
+    fn request_sample(&mut self, now: Instant) {
         if now >= self.next_sample && self.sample.try_send(()).is_ok() {
-            self.next_sample += Duration::from_millis(milliseconds);
+            self.next_sample += self.interval;
             if self.next_sample <= now {
-                self.next_sample = now + Duration::from_millis(milliseconds);
+                self.next_sample = now + self.interval;
             }
         }
     }
@@ -63,6 +65,7 @@ impl Drop for AbortOnDrop {
 }
 
 struct IconSample {
+    worker: tokio::task::Id,
     key: String,
     fingerprint: Option<u64>,
     status: Option<bool>,
@@ -71,6 +74,8 @@ struct IconSample {
 }
 
 fn track(
+    bus: Connection,
+    milliseconds: u64,
     instance: Instance,
     key: String,
     results: tokio::sync::mpsc::Sender<IconSample>,
@@ -81,41 +86,27 @@ fn track(
     let worker = tokio::spawn(async move {
         let mut theme_cache = theme_icon::Cache::default();
         let mut theme_path = None;
+        let mut previous = (None, None, icon::Features::default());
         while requests.recv().await.is_some() {
             let (pixels, name, status) = tokio::join!(
                 async {
                     if instance.pixels {
-                        property(&instance.owner, &instance.path, "IconPixmap")
+                        discovery::pixmaps(&bus, &instance.owner, &instance.path)
                             .await
                             .ok()
                     } else {
                         None
                     }
                 },
-                async {
-                    if instance.icon_name {
-                        property(&instance.owner, &instance.path, "IconName")
-                            .await
-                            .ok()
-                    } else {
-                        None
-                    }
-                },
-                async {
-                    if instance.status {
-                        property(&instance.owner, &instance.path, "Status")
-                            .await
-                            .ok()
-                    } else {
-                        None
-                    }
-                }
+                instance.read(&bus, instance.icon_name, "IconName"),
+                instance.read(&bus, instance.status, "Status")
             );
-            let pixels = pixels.filter(|p| discovery::has_pixels(p));
-            let name = name
-                .and_then(|n| variant_string(&n))
-                .filter(|n| !n.is_empty());
-            let mut features = icon::analyze(pixels.as_deref(), name.as_deref());
+            let name = name.filter(|n| !n.is_empty());
+            if previous.0 != pixels || previous.1 != name {
+                let features = icon::analyze(pixels.as_ref(), name.as_deref());
+                previous = (pixels, name, features);
+            }
+            let mut features = previous.2.clone();
             // Compare normalized visible pixels, not GVariant formatting or unused icon names.
             let fingerprint = features.fingerprint.as_ref().map(|identity| {
                 let mut hash = std::collections::hash_map::DefaultHasher::new();
@@ -123,13 +114,12 @@ fn track(
                 hash.finish()
             });
             if features.preview.is_none() {
-                if let Some(name) = name.as_deref() {
+                if let Some(name) = previous.1.as_deref() {
                     if theme_path.is_none() {
                         theme_path = Some(
-                            property(&instance.owner, &instance.path, "IconThemePath")
+                            instance
+                                .read(&bus, true, "IconThemePath")
                                 .await
-                                .ok()
-                                .and_then(|s| variant_string(&s))
                                 .unwrap_or_default(),
                         );
                     }
@@ -138,15 +128,14 @@ fn track(
                         .await;
                 }
             }
-            let status = status
-                .and_then(|s| variant_string(&s))
-                .and_then(|s| match s.as_str() {
-                    "NeedsAttention" => Some(true),
-                    "Passive" | "Active" => Some(false),
-                    _ => None,
-                });
+            let status = status.and_then(|s| match s.as_str() {
+                "NeedsAttention" => Some(true),
+                "Passive" | "Active" => Some(false),
+                _ => None,
+            });
             if results
                 .send(IconSample {
+                    worker: tokio::task::id(),
                     key: key.clone(),
                     fingerprint,
                     status,
@@ -161,26 +150,25 @@ fn track(
         }
     });
     Tracked {
-        detector: app.detector(),
+        detector: detector::Detector::default(),
         app,
         icon: detector::IconChanges::default(),
         sample,
-        active: false,
-        status_active: false,
+        interval: Duration::from_millis(milliseconds),
         flashing: false,
         features: icon::Features::default(),
         last_observation: None,
         observed_flashing: false,
         observed_attention: None,
-        next_sample: Instant::now() + Duration::from_millis(250),
-        _worker: AbortOnDrop(worker),
+        next_sample: Instant::now() + Duration::from_millis(milliseconds),
+        worker: AbortOnDrop(worker),
     }
 }
 
 fn active_apps(tracked: &HashMap<String, Tracked>) -> HashMap<String, App> {
     tracked
         .values()
-        .filter(|t| t.active)
+        .filter(|t| t.active())
         .map(|t| (t.app.id.clone(), t.app.clone()))
         .collect()
 }
@@ -215,13 +203,20 @@ struct Event<'a> {
     app_name: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     apps: Option<&'a [AvailableApp]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon: Option<Observation<'a>>,
 }
 
 async fn emit(kind: &str, app: Option<&App>) -> Result<()> {
-    emit_event(kind, app, None).await
+    emit_event(kind, app, None, None).await
 }
 
-async fn emit_event(kind: &str, app: Option<&App>, apps: Option<&[AvailableApp]>) -> Result<()> {
+async fn emit_event(
+    kind: &str,
+    app: Option<&App>,
+    apps: Option<&[AvailableApp]>,
+    icon: Option<Observation<'_>>,
+) -> Result<()> {
     let event = Event {
         v: 1,
         kind,
@@ -229,6 +224,7 @@ async fn emit_event(kind: &str, app: Option<&App>, apps: Option<&[AvailableApp]>
         app_id: app.map(|a| a.id.as_str()),
         app_name: app.map(|a| a.name.as_str()),
         apps,
+        icon,
     };
     write_event(&event).await
 }
@@ -249,13 +245,14 @@ async fn emit_observation(
     attention: Option<bool>,
     removed: bool,
 ) -> Result<()> {
-    // Additive heartbeat payload: older receivers safely ignore these fields.
-    write_event(&serde_json::json!({
-        "v": 1, "kind": "heartbeat", "app_id": entry.app.id, "app_name": entry.app.name,
-        "timestamp_ms": SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
-        "icon": Observation { instance_id: key, features: &entry.features,
-            flashing: entry.features.fingerprint.as_ref().map(|_| entry.flashing), attention, removed }
-    })).await
+    let icon = Observation {
+        instance_id: key,
+        features: &entry.features,
+        flashing: entry.features.fingerprint.as_ref().map(|_| entry.flashing),
+        attention,
+        removed,
+    };
+    emit_event("heartbeat", Some(&entry.app), None, Some(icon)).await
 }
 
 async fn write_event(event: &impl Serialize) -> Result<()> {
@@ -272,62 +269,14 @@ async fn write_event(event: &impl Serialize) -> Result<()> {
     Ok(())
 }
 
-async fn call(dest: &str, path: &str, method: &str, args: &[&str]) -> Result<String> {
-    timeout(Duration::from_secs(3), async {
-        let mut child = Command::new("/usr/bin/gdbus")
-            .args([
-                "call",
-                "--session",
-                "--dest",
-                dest,
-                "--object-path",
-                path,
-                "--method",
-                method,
-            ])
-            .args(args)
-            .kill_on_drop(true)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
-        async fn read_limited(
-            reader: impl tokio::io::AsyncRead + Unpin,
-            limit: u64,
-        ) -> Result<Vec<u8>> {
-            let mut bytes = Vec::new();
-            reader.take(limit + 1).read_to_end(&mut bytes).await?;
-            if bytes.len() as u64 > limit {
-                bail!("D-Bus response exceeds size limit");
-            }
-            Ok(bytes)
-        }
-        let (stdout, stderr) = tokio::try_join!(
-            read_limited(child.stdout.take().context("missing stdout")?, 1024 * 1024),
-            read_limited(child.stderr.take().context("missing stderr")?, 8192)
-        )?;
-        if !child.wait().await?.success() {
-            bail!("D-Bus call failed: {}", String::from_utf8_lossy(&stderr));
-        }
-        Ok(String::from_utf8(stdout)?)
-    })
-    .await
-    .context("D-Bus call timed out")?
-}
-
-fn quoted(text: &str) -> impl Iterator<Item = &str> {
-    text.split('\'').skip(1).step_by(2)
-}
-
-fn pulse_sender(line: &str) -> Option<String> {
-    let fields: Vec<_> = line.split_whitespace().collect();
-    if fields.len() >= 8
-        && fields[0] == "sig"
-        && fields[6] == "org.kde.StatusNotifierItem"
-        && matches!(fields[7], "NewIcon" | "NewStatus" | "NewAttentionIcon")
-    {
-        Some(instance_key(fields[3], fields[5]))
-    } else {
-        None
+fn pulse_sender(message: &zbus::Message) -> Option<String> {
+    let header = message.header();
+    match header.member()?.as_str() {
+        "NewIcon" | "NewStatus" | "NewAttentionIcon" => Some(instance_key(
+            header.sender()?.as_str(),
+            header.path()?.as_str(),
+        )),
+        _ => None,
     }
 }
 
@@ -414,7 +363,7 @@ async fn run(cfg: Config, demo: bool) -> Result<()> {
     if demo {
         emit("ready", None).await?;
         let inventory = adapters::inventory(&cfg.apps, |_| true);
-        emit_event("apps", None, Some(&inventory)).await?;
+        emit_event("apps", None, Some(&inventory), None).await?;
         emit("attention", cfg.apps.first()).await?;
         emit("cleared", cfg.apps.first()).await?;
         return Ok(());
@@ -443,28 +392,34 @@ async fn shutdown_signal() -> Result<()> {
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 async fn monitor(cfg: Config) -> Result<()> {
-    let mut child = Command::new("/usr/bin/dbus-monitor")
-        .args([
-            "--session",
-            "--profile",
-            "type='signal',interface='org.kde.StatusNotifierItem'",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::inherit())
-        .kill_on_drop(true)
-        .spawn()?;
-    let mut lines = BufReader::new(child.stdout.take().context("missing monitor stdout")?).lines();
+    let bus = timeout(
+        Duration::from_secs(3),
+        zbus::connection::Builder::session()?
+            .method_timeout(Duration::from_secs(3))
+            .build(),
+    )
+    .await??;
+    let signals = MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .interface(discovery::ITEM)?
+        .build();
+    let mut lines = timeout(
+        Duration::from_secs(3),
+        MessageStream::for_match_rule(signals, &bus, Some(64)),
+    )
+    .await??;
     let mut tracked: HashMap<String, Tracked> = HashMap::new();
     // Discovery performs IPC independently: slow applications cannot block event reads or heartbeats.
     let (discovery_tx, mut discovery_rx) = tokio::sync::watch::channel(None);
-    let discovery_cfg = cfg.clone();
+    let discovery_bus = bus.clone();
+    let apps = cfg.apps.clone();
     let discovery = tokio::spawn(async move {
         loop {
-            let result = match timeout(Duration::from_secs(12), discover(&discovery_cfg.apps)).await
-            {
-                Ok(result) => result.map_err(|e| format!("{e:#}")),
-                Err(_) => Err("application discovery timed out".to_owned()),
-            };
+            let result =
+                match timeout(Duration::from_secs(12), discover(&discovery_bus, &apps)).await {
+                    Ok(result) => result.map_err(|e| format!("{e:#}")),
+                    Err(_) => Err("application discovery timed out".to_owned()),
+                };
             if discovery_tx.send(Some(result)).is_err() {
                 break;
             }
@@ -485,35 +440,36 @@ async fn monitor(cfg: Config) -> Result<()> {
     loop {
         tokio::select! {
             result = &mut shutdown => { result?; break; },
-            line = lines.next_line() => {
-                let Some(line) = line? else { bail!("D-Bus monitor exited: {}", child.wait().await?); };
+            line = lines.next() => {
+                let line = line.context("D-Bus signal stream ended")??;
                 if let Some(entry) = pulse_sender(&line).and_then(|s| tracked.get_mut(&s)) {
                     // Coalesce redraw requests; sampling must not block heartbeats.
-                    entry.request_sample(Instant::now(), *cfg.sample_intervals.get(&entry.app.id).unwrap_or(&250));
+                    entry.request_sample(Instant::now());
                 }
+                continue;
             }
             Some(sample) = icon_rx.recv() => {
-                if let Some(entry) = tracked.get_mut(&sample.key) {
+                if let Some(entry) = tracked.get_mut(&sample.key).filter(|t| t.worker.0.id() == sample.worker) {
+                    let was_active = entry.active();
                     if entry.detector.tick(sample.at) { entry.flashing = false; }
                     if let Some(fingerprint) = sample.fingerprint {
                         if entry.icon.repeated_change(fingerprint, sample.at) && entry.detector.pulse(sample.at) { entry.flashing = true; }
                     } else {
                         entry.icon = detector::IconChanges::default();
-                        entry.detector = entry.app.detector();
+                        entry.detector = detector::Detector::default();
                         entry.flashing = false;
                     }
-                    entry.status_active = sample.status.unwrap_or(false);
-                    entry.active = entry.status_active || entry.flashing;
                     let changed = entry.features != sample.features || entry.observed_flashing != entry.flashing
                         || entry.observed_attention != sample.status;
                     entry.features = sample.features;
-                    if changed || cfg.sample_intervals.get(&entry.app.id).is_some_and(|ms| *ms >= 1000)
+                    if changed || entry.interval >= Duration::from_secs(1)
                         || entry.last_observation.is_none_or(|last| sample.at.duration_since(last) >= Duration::from_secs(1)) {
                         emit_observation(&sample.key, entry, sample.status, false).await?;
                         entry.last_observation = Some(sample.at);
                         entry.observed_flashing = entry.flashing;
                         entry.observed_attention = sample.status;
                     }
+                    if entry.active() == was_active { continue; }
                 }
             }
             changed = discovery_rx.changed() => {
@@ -529,9 +485,7 @@ async fn monitor(cfg: Config) -> Result<()> {
                         tracked.retain(|key, _| found.contains_key(key));
                         for (key, instance) in found { tracked.entry(key.clone()).or_insert_with(|| {
                             let ms = *cfg.sample_intervals.get(&instance.app.id).unwrap_or(&250);
-                            let mut entry = track(instance, key, icon_tx.clone());
-                            entry.next_sample = Instant::now() + Duration::from_millis(ms);
-                            entry
+                            track(bus.clone(), ms, instance, key, icon_tx.clone())
                         }); }
                     }
                     Err(err) => {
@@ -542,27 +496,28 @@ async fn monitor(cfg: Config) -> Result<()> {
                 }
                 let available = adapters::live_inventory(&cfg.apps, tracked.values().map(|t| &t.app));
                 if previous_inventory.as_ref() != Some(&available) {
-                    emit_event("apps", None, Some(&available)).await?;
+                    emit_event("apps", None, Some(&available), None).await?;
                     previous_inventory = Some(available);
                 }
             }
-            _ = tick.tick() => {
+            _ = tick.tick(), if !tracked.is_empty() => {
+                let mut changed = false;
                 for entry in tracked.values_mut() {
+                    let was_active = entry.active();
                     if entry.detector.tick(Instant::now()) { entry.flashing = false; }
-                    entry.active = entry.status_active || entry.flashing;
-                    entry.request_sample(Instant::now(), *cfg.sample_intervals.get(&entry.app.id).unwrap_or(&250));
+                    changed |= entry.active() != was_active;
+                    entry.request_sample(Instant::now());
                 }
+                if !changed { continue; }
             }
-            _ = heartbeat.tick() => emit("heartbeat", None).await?,
+            _ = heartbeat.tick() => {emit("heartbeat", None).await?; continue;},
         }
         emit_transitions(&mut previous_active, &tracked).await?;
     }
-    child.kill().await.ok();
-    child.wait().await.ok();
     Ok(())
 }
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let (cfg, demo) = config()?;
     #[cfg(target_os = "linux")]
@@ -582,11 +537,18 @@ mod tests {
     use super::*;
     #[test]
     fn parse_only_icon_signals() {
-        assert_eq!(pulse_sender("sig\t123\t9\t:1.312\t<none>\t/StatusNotifierItem\torg.kde.StatusNotifierItem\tNewIcon"), Some(":1.312/StatusNotifierItem".into()));
-        assert_eq!(pulse_sender("#type timestamp"), None);
+        let signal = |name: &'static str| {
+            zbus::Message::signal("/StatusNotifierItem", discovery::ITEM, name)
+                .unwrap()
+                .sender(":1.312")
+                .unwrap()
+                .build(&())
+                .unwrap()
+        };
         assert_eq!(
-            pulse_sender("sig 123 9 :1.312 <none> /StatusNotifierItem other NewIcon"),
-            None
+            pulse_sender(&signal("NewIcon")),
+            Some(":1.312/StatusNotifierItem".into())
         );
+        assert_eq!(pulse_sender(&signal("NewTitle")), None);
     }
 }

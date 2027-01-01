@@ -1,6 +1,6 @@
 """Linux integration check: private D-Bus, no changes to the user's desktop.
 
-Requires python3-dbus, python3-gi, dbus-daemon, gdbus.
+Requires python3-dbus, python3-gi and dbus-daemon.
 Usage: python3 scripts/test-icon-cycles.py /path/to/vmnotify-agent
 """
 import json

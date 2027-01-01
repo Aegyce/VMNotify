@@ -44,7 +44,8 @@ public partial class MainWindow : Window
     private readonly System.Drawing.Icon trayIcon;
     private readonly ConnectionTrayIcons connectionTrayIcons;
     private DesktopNotifications? desktopNotifications;
-    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(200) };
+    private static readonly TimeSpan RefreshInterval = TimeSpan.FromMilliseconds(200);
+    private readonly DispatcherTimer timer = new() { Interval = RefreshInterval };
     private readonly DispatcherTimer scrollIdle = new() { Interval = TimeSpan.FromMilliseconds(1000) };
     private ScrollBar? overlayBar;
     private DateTime suppressScrollUntil;
@@ -54,6 +55,10 @@ public partial class MainWindow : Window
     private Settings saved = new();
     private HashSet<string> enabled = [];
     private AvailableApp[]? displayed;
+    private (long Revision, AvailableApp[] Apps, string? Scope, Settings Config) lastIcons;
+    private readonly record struct StatusView(ConnectionState Connection, string Text, string Schedule,
+        DateTime? Pause, Settings Config, AvailableApp[] Apps, bool NeedsHost, bool Busy, bool CanRediscover, string? Version);
+    private StatusView? lastStatus;
     private AgentEvent[] previewIconEvents = [];
     private CancellationTokenSource? cancellation;
     private Task running = Task.CompletedTask;
@@ -120,10 +125,25 @@ public partial class MainWindow : Window
             if (busy || quitting) return;
             RefreshStatus();
             receiver.QueueReminders();
-            if (!ReferenceEquals(displayed, receiver.AvailableApps)) RenderApps(receiver.AvailableApps);
-            RefreshTrayImages();
-            CaptureIconHistory();
-            if (receiver.Notifications.Reader.TryRead(out var ev)) {
+            var icons = (receiver.IconRevision, receiver.AvailableApps, activeIconScope, saved);
+            if (icons != lastIcons) {
+                lastIcons = icons;
+                var snapshot = receiver.SnapshotIcons();
+                if (!ReferenceEquals(displayed, icons.AvailableApps)) RenderApps(icons.AvailableApps, snapshot);
+                else RefreshTrayImages(snapshot);
+                CaptureIconHistory(snapshot);
+            }
+            if (iconHistory.Revision != savedIconRevision && iconSaveTask.IsCompleted && DateTime.UtcNow >= nextIconSave)
+                iconSaveTask = SaveIconHistory();
+            if (loaded && !IsVisible && running.IsCompleted && !trayMenu.IsOpen && iconHistory.Revision == savedIconRevision) {
+                if (!saved.ScheduleEnabled) timer.Stop();
+                else {
+                    // The schedule changes on minute boundaries. Also recheck after clock changes/resume.
+                    var untilMinute = 60000 - DateTime.Now.TimeOfDay.TotalMilliseconds % 60000;
+                    timer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(untilMinute, 200, 5000));
+                }
+            } else if (timer.Interval != RefreshInterval) timer.Interval = RefreshInterval;
+            if (receiver.TryReadNotification(out var ev)) {
                 if (receiver.ShouldDisplay(ev)) {
                     var message = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh"
                         ? ev.Kind == "reminder" ? $"虚拟机【{saved.Host}】中的【{ev.AppName}】仍符合托盘提醒条件。" : $"虚拟机【{saved.Host}】中的【{ev.AppName}】触发了托盘提醒。"
@@ -135,7 +155,13 @@ public partial class MainWindow : Window
                 }
             }
         };
-        if (!preview) timer.Start();
+        if (!preview) {
+            timer.Start();
+            IsVisibleChanged += (_, _) => {
+                if (IsVisible) ResumeRefresh();
+                calendarTimer.IsEnabled = !quitting && (IsVisible || saved.CalendarAutoUpdate);
+            };
+        }
         Loaded += async (_, _) => await StartBackground();
         Closing += (_, e) => { if (!quitting) { e.Cancel = true; Hide(); } };
         Closed += (_, _) => {
@@ -170,6 +196,11 @@ public partial class MainWindow : Window
         else if (saved.AutoConnect && saved.Host.Length > 0) await Connect();
     }
 
+    private void ResumeRefresh() {
+        if (previewMode || quitting) return;
+        timer.Interval = RefreshInterval;
+        timer.Start();
+    }
     private void ShowWindow() { Show(); WindowState = WindowState.Normal; Activate(); }
     private void MinimizeClicked(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
     private void MaximizeClicked(object sender, RoutedEventArgs e) {
@@ -238,7 +269,7 @@ public partial class MainWindow : Window
     }
     private async void QuickConnectClicked(object sender, RoutedEventArgs e) { if (string.IsNullOrWhiteSpace(HostInput.Text)) SelectPage(1); else await Connect(); }
 
-    private void RenderApps(AvailableApp[] apps)
+    private void RenderApps(AvailableApp[] apps, ILookup<string, IconObservation>? snapshot = null)
     {
         displayed = apps;
         var filtered = AppCatalog.Filter(apps, saved, AppSearchInput.Text, showingIgnored);
@@ -251,11 +282,13 @@ public partial class MainWindow : Window
         EmptyAppsDetail.Text = AppSearchInput.Text.Trim().Length > 0 ? "试试其他应用名称，或清空搜索。" : showingIgnored ? "忽略的应用会显示在这里，可随时恢复。" : "连接虚拟机并重新探测，或在“已忽略的应用”中恢复应用。";
         AppListHeading.Text = $"{(showingIgnored ? "已忽略的应用" : "可转发的应用")}（{filtered.Length}）";
         IgnoredAppsButton.Content = showingIgnored ? "返回应用列表" : $"已忽略的应用（{saved.IgnoredApps.Count}）";
-        RefreshTrayImages();
+        RefreshTrayImages(snapshot ?? receiver.SnapshotIcons());
     }
-    private void RefreshTrayImages() {
+    private void RefreshTrayImages(ILookup<string, IconObservation> snapshot) {
+        var inScope = previewMode || activeIconScope == IconHistory.Scope(saved);
         foreach (var app in AppItems.Items.OfType<AppChoice>()) {
-            var icon = ReadTrayIcons(app.Id).Where(i => i.Preview != null).OrderBy(i => i.InstanceId, StringComparer.Ordinal).FirstOrDefault();
+            var icons = previewMode ? ReadTrayIcons(app.Id) : snapshot[app.Id];
+            var icon = inScope ? icons.Where(i => i.Preview != null).MinBy(i => i.InstanceId, StringComparer.Ordinal) : null;
             app.UpdateImage(icon?.Preview);
         }
     }
@@ -272,22 +305,26 @@ public partial class MainWindow : Window
     }
     private void RefreshStatus()
     {
-        RefreshDiscoveryStatus();
+        if (trayMenu.IsOpen) RefreshTrayMenu();
         var connection = receiver.ConnectionState;
-        bool connected = connection is ConnectionState.Connected or ConnectionState.Degraded;
         var status = receiver.Status;
+        var view = new StatusView(connection, status, scheduleStatus, pausedWindow, saved, receiver.AvailableApps,
+            HostInput.Text.Length == 0, busy, receiver.CanRediscover, receiver.AgentVersion);
+        if (view == lastStatus) return;
+        lastStatus = view;
+        RefreshDiscoveryStatus();
+        bool connected = connection is ConnectionState.Connected or ConnectionState.Degraded;
         bool retrying = status.Contains("后重试") || status.StartsWith("正在");
         ConnectionLabel.Text = connected ? status.Contains("不可用") ? "已连接 · 监听异常" : "已连接"
             : retrying ? "连接中" : saved.ScheduleEnabled ? scheduleStatus.Contains("配置有误") ? "定时设置有误" : pausedWindow != null && scheduleStatus.Contains("手动断开") ? "本时段已暂停" : "等待定时连接" : status == "未连接" ? "未连接" : "已断开";
         ConnectionDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, connected ? "Accent" : "Muted");
         ConnectionBadge.ToolTip = (saved.Host.Length > 0 ? saved.Host + "\n" : "") + status + (saved.ScheduleEnabled ? "\n" + scheduleStatus : "");
         ScheduleStatusText.Text = scheduleStatus;
-        StatusTitle.Text = connected ? "正在接收虚拟机提醒" : receiver.Status.StartsWith("正在") ? "正在连接虚拟机" : "连接你的虚拟机";
-        StatusDetail.Text = receiver.Status is "未连接" or "已断开" ? saved.ScheduleEnabled ? scheduleStatus : "开始连接后，你选择的应用会在这台电脑上显示提醒。" : receiver.Status;
+        StatusTitle.Text = connected ? "正在接收虚拟机提醒" : status.StartsWith("正在") ? "正在连接虚拟机" : "连接你的虚拟机";
+        StatusDetail.Text = status is "未连接" or "已断开" ? saved.ScheduleEnabled ? scheduleStatus : "开始连接后，你选择的应用会在这台电脑上显示提醒。" : status;
         StatusIcon.Text = connected ? "\uE73E" : "\uE8D7";
         var icon = connectionTrayIcons[connection];
         if (!ReferenceEquals(tray.Icon, icon)) tray.Icon = icon;
-        if (trayMenu.IsOpen) RefreshTrayMenu();
         tray.Text = "VMNotify · " + (connection switch {
             ConnectionState.Connected => "已连接 · 正在监听",
             ConnectionState.Degraded => "已连接 · 监听异常",
@@ -295,8 +332,8 @@ public partial class MainWindow : Window
             _ => "未连接"
         });
         HostSummary.Text = saved.Host.Length == 0 ? "尚未配置" : saved.Host;
-        AppsSummary.Text = receiver.AvailableApps.Length == 0 ? "连接后发现受支持的应用" : $"{receiver.AvailableApps.Count(a => enabled.Contains(a.Id))} 个应用已开启转发";
-        QuickConnect.Content = HostInput.Text.Length == 0 ? "配置连接" : connected ? "重新连接" : "连接虚拟机";
+        AppsSummary.Text = view.Apps.Length == 0 ? "连接后发现受支持的应用" : $"{view.Apps.Count(a => enabled.Contains(a.Id))} 个应用已开启转发";
+        QuickConnect.Content = view.NeedsHost ? "配置连接" : connected ? "重新连接" : "连接虚拟机";
     }
     private static string StartupCommand() => "\"" + Environment.ProcessPath + "\"";
     private void SaveSettings(Settings? changes = null)
@@ -332,7 +369,7 @@ public partial class MainWindow : Window
             } else scheduleStatus = $"等待{ScheduleDaysLabel} {cfg.ConnectTime} 自动连接（本机时间）";
             if (!fromTray) SelectPage(0);
         } catch (Exception ex) { WpfMessageBox.Show(this, ex.Message, "VMNotify", MessageBoxButton.OK, MessageBoxImage.Warning); }
-        finally { busy = false; SaveConnect.IsEnabled = QuickConnect.IsEnabled = true; RefreshStatus(); }
+        finally { busy = false; SaveConnect.IsEnabled = QuickConnect.IsEnabled = true; RefreshStatus(); ResumeRefresh(); }
     }
 
     private async void SaveGeneralClicked(object sender, RoutedEventArgs e)
@@ -391,10 +428,10 @@ public partial class MainWindow : Window
     }
     private async Task Stop()
     {
-        if (!previewMode) CaptureIconHistory();
+        if (!previewMode) CaptureIconHistory(receiver.SnapshotIcons());
         cancellation?.Cancel(); await running; cancellation?.Dispose(); cancellation = null;
         if (!previewMode) { await iconSaveTask; if (iconHistory.Revision != savedIconRevision) await SaveIconHistory(); }
-        while (receiver.Notifications.Reader.TryRead(out _)) { }
+        while (receiver.TryReadNotification(out _)) { }
         RefreshStatus();
     }
 

@@ -37,55 +37,25 @@ fn thumbnail(w: u32, h: u32, bytes: &[u8]) -> Preview {
     }
 }
 
-// Parse gdbus' a(iiay) representation, including its optional `byte` annotation.
-// IconPixmap is network-order ARGB (StatusNotifierItem specification).
-fn pixmap(text: &str) -> Option<(u32, u32, Vec<u8>)> {
-    if text.len() > 1024 * 1024 {
-        return None;
-    }
+// StatusNotifierItem IconPixmap has D-Bus signature a(iiay), network-order ARGB.
+pub type Pixmaps = Vec<(i32, i32, Vec<u8>)>;
+
+fn pixmap(images: &Pixmaps) -> Option<(u32, u32, &[u8])> {
     let mut best = None;
-    for part in text.split('(') {
-        let Some((dimensions, rest)) = part.split_once('[') else {
-            continue;
-        };
-        let mut dims = dimensions.split(',').map(str::trim);
-        let (Some(w), Some(h)) = (dims.next(), dims.next()) else {
-            continue;
-        };
-        let (Ok(w), Ok(h)) = (w.parse::<u32>(), h.parse::<u32>()) else {
-            continue;
-        };
-        if w == 0 || h == 0 || w > 512 || h > 512 {
-            continue;
-        }
-        let Some((data, _)) = rest.split_once(']') else {
-            continue;
-        };
-        let bytes: Option<Vec<u8>> = data
-            .split(',')
-            .map(|s| {
-                let s = s.trim().strip_prefix("byte ").unwrap_or(s.trim());
-                if let Some(hex) = s.strip_prefix("0x") {
-                    u8::from_str_radix(hex, 16).ok()
-                } else {
-                    s.parse().ok()
-                }
-            })
-            .collect();
-        let Some(bytes) = bytes else {
-            continue;
-        };
-        if bytes.len() != (w * h * 4) as usize {
-            continue;
-        }
-        if best.as_ref().is_none_or(|(bw, bh, _)| w * h > bw * bh) {
-            best = Some((w, h, bytes));
+    for (w, h, bytes) in images {
+        let (w, h) = (*w as u32, *h as u32);
+        if (1..=512).contains(&w)
+            && (1..=512).contains(&h)
+            && bytes.len() == (w * h * 4) as usize
+            && best.is_none_or(|(bw, bh, _)| w * h > bw * bh)
+        {
+            best = Some((w, h, bytes.as_slice()));
         }
     }
     best
 }
 
-pub fn analyze(pixels: Option<&str>, name: Option<&str>) -> Features {
+pub fn analyze(pixels: Option<&Pixmaps>, name: Option<&str>) -> Features {
     let mut result = Features {
         icon_name: name
             .filter(|s| !s.is_empty() && s.len() <= 1024 && !s.chars().any(char::is_control))
@@ -99,7 +69,7 @@ pub fn analyze(pixels: Option<&str>, name: Option<&str>) -> Features {
         }
     };
     if let Some((w, h, bytes)) = pixels.and_then(pixmap) {
-        result.preview = Some(thumbnail(w, h, &bytes));
+        result.preview = Some(thumbnail(w, h, bytes));
         feed(b"argb-v1");
         feed(&w.to_be_bytes());
         feed(&h.to_be_bytes());
@@ -167,31 +137,38 @@ mod tests {
     }
     #[test]
     fn colors_and_invalid_data() {
-        let gray = analyze(Some("(<[(1, 1, [byte 0xff, 0x80, 0x80, 0x80])],>,)"), None);
+        let gray = analyze(Some(&vec![(1, 1, vec![255, 128, 128, 128])]), None);
         assert_eq!(gray.colorful, Some(false));
         assert_eq!(gray.colors, ["#808080"]);
-        let red = analyze(Some("(<[(1, 1, [byte 0xff, 0xff, 0x00, 0x00])]>,)"), None);
+        let red = analyze(Some(&vec![(1, 1, vec![255, 255, 0, 0])]), None);
         assert_eq!(red.colorful, Some(true));
         assert_eq!(red.colors, ["#FF0000"]);
         assert_ne!(gray.fingerprint, red.fingerprint);
         assert_eq!(
             red.fingerprint,
             analyze(
-                Some("(<[(1,1,[255,255,0,0])]>,)"),
+                Some(&vec![(1, 1, vec![255, 255, 0, 0])]),
                 Some("renamed-but-same-pixels")
             )
             .fingerprint
         );
         assert_eq!(
-            analyze(Some("(<[(1, 1, [byte 0x00, 0xff, 0, 0])]>,)"), None).colorful,
+            analyze(Some(&vec![(1, 1, vec![0, 255, 0, 0])]), None).colorful,
             None
         );
         assert_eq!(
-            analyze(Some("(<[(2, 2, [byte 0xff])]>,)"), None),
+            analyze(
+                Some(&vec![
+                    (2, 2, vec![255]),
+                    (-1, 2, vec![]),
+                    (513, 1, vec![0; 2052])
+                ]),
+                None
+            ),
             Features::default()
         );
         assert_eq!(analyze(None, Some("connected")).colorful, None);
         assert!(analyze(None, Some("connected")).fingerprint.is_some());
-        assert_eq!(analyze(Some("(<@a(iiay) []>,)"), None), Features::default());
+        assert_eq!(analyze(Some(&vec![]), None), Features::default());
     }
 }

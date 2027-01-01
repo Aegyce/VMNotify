@@ -1,21 +1,4 @@
-use crate::detector::Detector;
 use serde::{Deserialize, Serialize};
-use std::time::Instant;
-
-/// Add backends here without changing the wire protocol or Windows client.
-pub trait AttentionDetector: Send {
-    fn pulse(&mut self, now: Instant) -> bool;
-    fn tick(&mut self, now: Instant) -> bool;
-}
-
-impl AttentionDetector for Detector {
-    fn pulse(&mut self, now: Instant) -> bool {
-        Detector::pulse(self, now)
-    }
-    fn tick(&mut self, now: Instant) -> bool {
-        Detector::tick(self, now)
-    }
-}
 
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,9 +11,6 @@ pub struct App {
 }
 
 impl App {
-    pub fn detector(&self) -> Box<dyn AttentionDetector> {
-        Box::new(Detector::default())
-    }
     pub fn installed(&self) -> bool {
         self.executable
             .as_ref()

@@ -24,7 +24,7 @@ $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey([Microsoft.Win32.RegistryHive
 try {
     foreach ($case in @(
         @{ Name='install'; Version=$null; Action='ActionInstall'; Button='Install' },
-        @{ Name='upgrade'; Version='0.9.0'; Action='ActionUpgrade'; Button='Upgrade' },
+        @{ Name='upgrade'; Version='1.0'; Action='ActionUpgrade'; Button='Upgrade' },
         @{ Name='reinstall'; Version=$version; Action='ActionReinstall'; Button='Reinstall' },
         @{ Name='downgrade'; Version=('{0}.0' -f (([version]$version).Major + 1)); Action='ActionDowngrade'; Button='Downgrade' },
         @{ Name='unknown'; Version='invalid'; Action='ActionUnknown'; Button='Replace' }

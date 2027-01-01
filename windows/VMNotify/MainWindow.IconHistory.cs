@@ -11,14 +11,12 @@ public partial class MainWindow
     private string? activeIconScope;
     private string IconHistoryPath => Path.Combine(Path.GetDirectoryName(settingsFile)!, "tray-icon-history.json");
 
-    private void CaptureIconHistory()
+    private void CaptureIconHistory(ILookup<string, IconObservation> snapshot)
     {
         var scope = activeIconScope;
         if (scope == null) return;
         foreach (var app in receiver.AvailableApps)
-            foreach (var icon in receiver.GetIcons(app.Id)) iconHistory.Record(scope, app.Id, icon);
-        if (!previewMode && iconHistory.Revision != savedIconRevision && iconSaveTask.IsCompleted && DateTime.UtcNow >= nextIconSave)
-            iconSaveTask = SaveIconHistory();
+            foreach (var icon in snapshot[app.Id]) iconHistory.Record(scope, app.Id, icon);
     }
     private async Task SaveIconHistory()
     {

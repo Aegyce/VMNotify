@@ -39,7 +39,7 @@ public sealed record NotificationRule
         RuleCondition.NeedsAttention => icon.Attention,
         RuleCondition.Colorful => icon.Colorful,
         RuleCondition.Grayscale => icon.Colorful is bool colorful ? !colorful : null,
-        RuleCondition.Color => icon.Colorful == null ? null : icon.Colors.Any(c => ColorDistance(c, Target) <= Tolerance),
+        RuleCondition.Color => icon.Colorful == null ? null : MatchesColor(icon.Colors),
         RuleCondition.IconEquals => SameIconSource(icon.Fingerprint) ? icon.Fingerprint == Target : null,
         RuleCondition.IconDiffers => SameIconSource(icon.Fingerprint) ? icon.Fingerprint != Target : null,
         RuleCondition.NameEquals => icon.IconName == null ? null : icon.IconName == Target,
@@ -48,7 +48,17 @@ public sealed record NotificationRule
     };
     private bool SameIconSource(string? fingerprint) => fingerprint != null &&
         ((fingerprint.StartsWith("pix-v1-") && Target.StartsWith("pix-v1-")) || (fingerprint.StartsWith("name-v1-") && Target.StartsWith("name-v1-")));
-    private static int ColorDistance(string a, string b) => new[] { 1, 3, 5 }.Max(i => Math.Abs(Convert.ToInt32(a.Substring(i, 2), 16) - Convert.ToInt32(b.Substring(i, 2), 16)));
+    private bool MatchesColor(string[] colors) {
+        static int Rgb(string c) => int.Parse(c.AsSpan(1), System.Globalization.NumberStyles.HexNumber);
+        var target = Rgb(Target);
+        foreach (var color in colors) {
+            var value = Rgb(color);
+            if (Math.Abs((value >> 16) - (target >> 16)) <= Tolerance &&
+                Math.Abs(((value >> 8) & 255) - ((target >> 8) & 255)) <= Tolerance &&
+                Math.Abs((value & 255) - (target & 255)) <= Tolerance) return true;
+        }
+        return false;
+    }
     public string Description => Condition switch {
         RuleCondition.Default => "闪烁或需要关注", RuleCondition.Flashing => "图标闪烁", RuleCondition.NeedsAttention => "需要关注",
         RuleCondition.Colorful => "变为彩色", RuleCondition.Grayscale => "变为灰色", RuleCondition.Color => "接近颜色 " + Target,

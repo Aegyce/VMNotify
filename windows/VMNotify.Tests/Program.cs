@@ -68,7 +68,7 @@ if (args.Length == 2 && args[0] == "--replay-icons") {
         if (previous != null) clock.Advance(TimeSpan.FromMilliseconds(time - previous.Value));
         previous = time;
         receiver.ApplyObservation(ev); receiver.QueueReminders();
-        while (receiver.Notifications.Reader.TryRead(out var replayAlert)) {
+        while (receiver.TryReadNotification(out var replayAlert)) {
             if (!receiver.ShouldDisplay(replayAlert)) continue;
             notifications++; notification = replayAlert;
             Console.WriteLine($"NOTIFICATION at {time}: {replayAlert.Message}");
@@ -124,13 +124,13 @@ if (args.Length == 4 && args[0] is "--ssh" or "--ssh-muted" or "--ssh-reminder")
                 Console.WriteLine("DISCOVERY: " + string.Join(", ", receiver.AvailableApps.Select(a => a.Id + ":" + a.Running)));
                 found = true;
             }
-            while (receiver.Notifications.Reader.TryRead(out var ev)) {
+            while (receiver.TryReadNotification(out var ev)) {
                 Console.WriteLine("NOTIFICATION: " + ev.AppId); attention = true;
             }
             if (found && (muted ? elapsed.Elapsed.TotalSeconds >= 7 : attention)) {
                 if (args[0] == "--ssh-reminder") {
                     clock.Advance(TimeSpan.FromMinutes(3)); receiver.QueueReminders();
-                    if (!receiver.Notifications.Reader.TryRead(out var reminder) || reminder.Kind != "reminder" || !receiver.ShouldDisplay(reminder))
+                    if (!receiver.TryReadNotification(out var reminder) || reminder.Kind != "reminder" || !receiver.ShouldDisplay(reminder))
                         throw new Exception("Actual SSH attention did not produce timed reminder");
                     Console.WriteLine("PASS: live SSH attention produces three-minute reminder with simulated elapsed time.");
                 }
@@ -158,19 +158,19 @@ var evt = AgentEvent.Parse("{\"v\":1,\"kind\":\"attention\",\"app_id\":\"lanxin\
 Assert(evt.AppName == "蓝信", "UTF-8 name");
 var optIn = new Receiver();
 optIn.ApplyAttention(evt);
-Assert(!optIn.Notifications.Reader.TryRead(out _), "disabled app must remain silent");
+Assert(!optIn.TryReadNotification(out _), "disabled app must remain silent");
 optIn.SetEnabledApps(["lanxin"]);
-Assert(optIn.Notifications.Reader.TryRead(out var pending) && pending.AppName == "蓝信", "enabling must deliver current attention");
+Assert(optIn.TryReadNotification(out var pending) && pending.AppName == "蓝信", "enabling must deliver current attention");
 optIn.SetEnabledApps(["lanxin"]);
 optIn.ApplyAttention(evt);
-Assert(!optIn.Notifications.Reader.TryRead(out _), "same attention must not repeat");
+Assert(!optIn.TryReadNotification(out _), "same attention must not repeat");
 optIn.ApplyAttention(evt with { Kind = "cleared" });
 optIn.ApplyAttention(evt);
-Assert(optIn.Notifications.Reader.TryRead(out var nextRound) && nextRound.AppId == "lanxin", "a new attention round on the same connection must notify again");
+Assert(optIn.TryReadNotification(out var nextRound) && nextRound.AppId == "lanxin", "a new attention round on the same connection must notify again");
 optIn.SetEnabledApps([]);
 optIn.ApplyAttention(evt with { Kind = "cleared" });
 optIn.SetEnabledApps(["lanxin"]);
-Assert(!optIn.Notifications.Reader.TryRead(out _), "cleared attention must not replay");
+Assert(!optIn.TryReadNotification(out _), "cleared attention must not replay");
 Reject(() => AgentEvent.Parse("{\"v\":2,\"kind\":\"ready\"}"));
 Reject(() => AgentEvent.Parse("{\"v\":1,\"kind\":\"attention\",\"app_id\":\"x\",\"app_name\":\"bad\\nname\"}"));
 Reject(() => new Settings { Host = "-oProxyCommand=bad", User = "user" }.Validate());

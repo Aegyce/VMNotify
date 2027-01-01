@@ -1,14 +1,23 @@
 using System.Diagnostics;
 using System.IO;
 using System.Text;
-using System.Threading.Channels;
+using System.Diagnostics.CodeAnalysis;
 
 namespace VMNotify;
 
 internal sealed class Receiver
 {
-    public readonly Channel<AgentEvent> Notifications = Channel.CreateBounded<AgentEvent>(
-        new BoundedChannelOptions(32) { FullMode = BoundedChannelFullMode.DropOldest, SingleReader = true, SingleWriter = false });
+    // At most one unconsumed event per active app. A busy app cannot evict another's first alert.
+    private readonly OrderedDictionary<string, AgentEvent> pending = new();
+    public bool TryReadNotification([NotNullWhen(true)] out AgentEvent? ev) {
+        lock (selectionLock) {
+            if (pending.Count == 0) { ev = null; return false; }
+            ev = pending.GetAt(0).Value;
+            pending.RemoveAt(0);
+            return true;
+        }
+    }
+    private void ClearAlert(string id) { activeAlerts.Remove(id); pending.Remove(id); }
     private readonly object selectionLock = new();
     private sealed class Alert(AgentEvent ev, long now) {
         public AgentEvent Original = ev;
@@ -35,7 +44,26 @@ internal sealed class Receiver
             return true;
         }
     }
-    private double SampleExpirySeconds(string id) => Math.Max(8, (rules.GetValueOrDefault(id)?.SampleMilliseconds ?? 250) / 1000d * 2 + 6);
+    private long Expires(string id, long seen) =>
+        seen + clock.TimestampFrequency * Math.Max(8000, (rules.GetValueOrDefault(id)?.SampleMilliseconds ?? 250) * 2 + 6000) / 1000;
+    private long nextExpiry = long.MaxValue;
+    private long iconRevision;
+    public long IconRevision => Interlocked.Read(ref iconRevision);
+    private void RemoveObservation((string App, string Instance) key) {
+        if (!observations.Remove(key)) return;
+        Interlocked.Increment(ref iconRevision);
+        RefreshRuleAlert(key.App);
+    }
+    // Renewals may leave an earlier deadline, never a later one. Recompute only when due.
+    private void Expire(long now) {
+        if (now < nextExpiry) return;
+        nextExpiry = long.MaxValue;
+        foreach (var (key, observation) in observations) {
+            var deadline = Expires(key.App, observation.Seen);
+            if (now >= deadline) RemoveObservation(key);
+            else nextExpiry = Math.Min(nextExpiry, deadline);
+        }
+    }
     private readonly Dictionary<string, AgentEvent> legacyAttention = new();
     private sealed class Observed(AgentEvent ev, long now) {
         public AgentEvent Event = ev;
@@ -49,12 +77,15 @@ internal sealed class Receiver
         lock (selectionLock) {
             var changed = rules.Keys.Union(values.Keys).Where(id => rules.GetValueOrDefault(id) != values.GetValueOrDefault(id)).ToArray();
             bool samplingChanged = changed.Any(id => (rules.GetValueOrDefault(id)?.SampleMilliseconds ?? 250) != (values.GetValueOrDefault(id)?.SampleMilliseconds ?? 250));
+            var now = clock.GetTimestamp();
+            Expire(now);
             rules = new(values);
+            if (samplingChanged) { nextExpiry = long.MinValue; Expire(now); }
             foreach (var id in changed) {
-                activeAlerts.Remove(id);
+                ClearAlert(id);
                 foreach (var pair in observations.Where(p => p.Key.App == id)) {
                     pair.Value.State = new();
-                    if (rules.TryGetValue(id, out var rule) && clock.GetElapsedTime(pair.Value.Seen).TotalSeconds < SampleExpirySeconds(id))
+                    if (rules.TryGetValue(id, out var rule))
                         pair.Value.State.Update(rule, pair.Value.Event.Icon!, clock);
                 }
                 RefreshRuleAlert(id);
@@ -64,31 +95,45 @@ internal sealed class Receiver
         }
     }
     public IconObservation[] GetIcons(string appId) {
-        lock (selectionLock) return observations.Where(p => p.Key.App == appId && clock.GetElapsedTime(p.Value.Seen).TotalSeconds < SampleExpirySeconds(appId))
-            .Select(p => p.Value.Event.Icon!).ToArray();
+        lock (selectionLock) {
+            Expire(clock.GetTimestamp());
+            return observations.Where(p => p.Key.App == appId).Select(p => p.Value.Event.Icon!).ToArray();
+        }
+    }
+    public ILookup<string, IconObservation> SnapshotIcons() {
+        lock (selectionLock) {
+            Expire(clock.GetTimestamp());
+            return observations.ToLookup(p => p.Key.App, p => p.Value.Event.Icon!);
+        }
     }
     internal void ApplyObservation(AgentEvent ev) {
         if (ev.Icon == null || ev.AppId == null) return;
         lock (selectionLock) {
+            var now = clock.GetTimestamp();
+            Expire(now);
             var key = (ev.AppId, ev.Icon.InstanceId);
-            if (ev.Icon.Removed) observations.Remove(key);
-            else {
-                if (!observations.TryGetValue(key, out var observed)) {
-                    if (observations.Count >= 64) throw new InvalidDataException("代理发送了过多托盘实例");
-                    observations[key] = observed = new(ev, clock.GetTimestamp());
-                }
-                // A stale sample must not count toward the continuous hold period.
-                if (clock.GetElapsedTime(observed.Seen).TotalSeconds >= SampleExpirySeconds(ev.AppId)) observed.State = new();
-                observed.Event = ev; observed.Seen = clock.GetTimestamp();
-                if (rules.TryGetValue(ev.AppId, out var rule)) observed.State.Update(rule, ev.Icon, clock);
+            if (ev.Icon.Removed) { RemoveObservation(key); return; }
+            if (!observations.TryGetValue(key, out var observed)) {
+                if (observations.Count >= 64) throw new InvalidDataException("代理发送了过多托盘实例");
+                observations[key] = observed = new(ev, now);
+                Interlocked.Increment(ref iconRevision);
+            } else {
+                var old = observed.Event.Icon!;
+                if (old.Preview != ev.Icon.Preview || old.Fingerprint != ev.Icon.Fingerprint ||
+                    old.Colorful != ev.Icon.Colorful || old.IconName != ev.Icon.IconName)
+                    Interlocked.Increment(ref iconRevision);
+                observed.Event = ev; observed.Seen = now;
             }
+            nextExpiry = Math.Min(nextExpiry, Expires(ev.AppId, now));
+            if (!rules.TryGetValue(ev.AppId, out var rule)) return;
+            observed.State.Update(rule, ev.Icon, clock);
             RefreshRuleAlert(ev.AppId);
         }
     }
     private void RefreshRuleAlert(string appId) {
         if (!rules.TryGetValue(appId, out var rule)) return;
         var active = observations.Where(p => p.Key.App == appId).Select(p => p.Value).FirstOrDefault(o => o.State.Active);
-        if (active == null) { activeAlerts.Remove(appId); return; }
+        if (active == null) { ClearAlert(appId); return; }
         // During the quiet buffer, retain the last matching frame's notification text.
         if (rule.FlashingNotification && rule.Matches(active.Event.Icon!) != true && activeAlerts.ContainsKey(appId)) return;
         var notification = active.Event with { Kind = "attention", Icon = null,
@@ -103,20 +148,21 @@ internal sealed class Receiver
     public Receiver(TimeProvider? clock = null) { this.clock = clock ?? TimeProvider.System; }
     public void QueueReminders() {
         lock (selectionLock) {
-            foreach (var key in observations.Where(p => clock.GetElapsedTime(p.Value.Seen).TotalSeconds >= SampleExpirySeconds(p.Key.App)).Select(p => p.Key).ToArray()) {
-                observations.Remove(key); RefreshRuleAlert(key.App);
-            }
+            Expire(clock.GetTimestamp());
             foreach (var alert in activeAlerts.Values) {
                 var repeat = rules.GetValueOrDefault(alert.Original.AppId!)?.RepeatSeconds ?? 180;
-                if (repeat == 0 || !IsEnabled(alert.Original.AppId!) || clock.GetElapsedTime(alert.LastQueued) < TimeSpan.FromSeconds(repeat)) continue;
+                if (repeat == 0 || pending.ContainsKey(alert.Original.AppId!) || !IsEnabled(alert.Original.AppId!) || clock.GetElapsedTime(alert.LastQueued) < TimeSpan.FromSeconds(repeat)) continue;
                 alert.Pending = alert.Original with { Kind = "reminder" };
                 alert.LastQueued = clock.GetTimestamp();
-                Notifications.Writer.TryWrite(alert.Pending);
+                pending[alert.Original.AppId!] = alert.Pending;
             }
         }
     }
     public bool ShouldDisplay(AgentEvent ev) {
-        lock (selectionLock) return IsEnabled(ev.AppId!) && activeAlerts.TryGetValue(ev.AppId!, out var alert) && ReferenceEquals(alert.Pending, ev);
+        lock (selectionLock) {
+            Expire(clock.GetTimestamp());
+            return IsEnabled(ev.AppId!) && activeAlerts.TryGetValue(ev.AppId!, out var alert) && ReferenceEquals(alert.Pending, ev);
+        }
     }
     public void MarkDelivered(AgentEvent ev) {
         lock (selectionLock) if (activeAlerts.TryGetValue(ev.AppId!, out var alert) && ReferenceEquals(alert.Pending, ev)) alert.LastQueued = clock.GetTimestamp();
@@ -133,11 +179,12 @@ internal sealed class Receiver
         {
             var previous = enabledApps;
             Volatile.Write(ref enabledApps, ids.Distinct().ToArray());
+            foreach (var id in previous.Except(enabledApps)) pending.Remove(id);
             foreach (var id in enabledApps.Except(previous))
                 if (activeAlerts.TryGetValue(id, out var alert)) {
                     alert.Pending = alert.Original with { };
                     alert.LastQueued = clock.GetTimestamp();
-                    Notifications.Writer.TryWrite(alert.Pending);
+                    pending[id] = alert.Pending;
                 }
         }
     }
@@ -145,13 +192,19 @@ internal sealed class Receiver
     {
         lock (selectionLock)
         {
-            if (ev.Kind == "cleared") { activeAlerts.Remove(ev.AppId!); return; }
-            if (!activeAlerts.TryAdd(ev.AppId!, new Alert(ev, clock.GetTimestamp()))) return;
-            if (activeAlerts.Count > 64) throw new InvalidDataException("代理发送了过多应用");
-            if (IsEnabled(ev.AppId!)) Notifications.Writer.TryWrite(ev);
+            if (ev.Kind == "cleared") { ClearAlert(ev.AppId!); return; }
+            if (activeAlerts.ContainsKey(ev.AppId!)) return;
+            if (activeAlerts.Count >= 64) throw new InvalidDataException("代理发送了过多应用");
+            // Replaying a legacy event after a rule change must not revive a dequeued token.
+            ev = ev with { };
+            activeAlerts.Add(ev.AppId!, new Alert(ev, clock.GetTimestamp()));
+            if (IsEnabled(ev.AppId!)) pending[ev.AppId!] = ev;
         }
     }
-    private void ClearAttention() { lock (selectionLock) { activeAlerts.Clear(); observations.Clear(); legacyAttention.Clear(); } }
+    private void ClearAttention() { lock (selectionLock) {
+        pending.Clear(); activeAlerts.Clear(); observations.Clear(); legacyAttention.Clear();
+        nextExpiry = long.MaxValue; Interlocked.Increment(ref iconRevision);
+    } }
     internal void ApplyLegacyAttention(AgentEvent ev) { lock (selectionLock) {
         if (ev.Kind == "attention") {
             var icons = GetIcons(ev.AppId!);
@@ -160,7 +213,10 @@ internal sealed class Receiver
             Diagnostics.Write($"Tray trigger: app={ev.AppId}; reason={reason}; instances=" + string.Join(";", icons.Select(i => $"{i.InstanceId}: flashing={i.Flashing}, attention={i.Attention}, fingerprint={i.Fingerprint}")));
         }
         if (ev.Kind == "cleared") legacyAttention.Remove(ev.AppId!);
-        else { legacyAttention[ev.AppId!] = ev; if (legacyAttention.Count > 64) throw new InvalidDataException("代理发送了过多应用"); }
+        else {
+            if (legacyAttention.Count >= 64 && !legacyAttention.ContainsKey(ev.AppId!)) throw new InvalidDataException("代理发送了过多应用");
+            legacyAttention[ev.AppId!] = ev;
+        }
         if (!rules.ContainsKey(ev.AppId!)) ApplyAttention(ev);
     } }
     public bool IsEnabled(string id) => Volatile.Read(ref enabledApps).Contains(id);
@@ -272,7 +328,7 @@ internal sealed class Receiver
                     Interlocked.Exchange(ref inventoryRevision, discoveryRevision);
                     lock (selectionLock) {
                         foreach (var key in observations.Keys.Where(k => !ev.Apps!.Any(a => a.Id == k.App && a.Running)).ToArray()) {
-                            observations.Remove(key); RefreshRuleAlert(key.App);
+                            RemoveObservation(key);
                         }
                     }
                 }
