@@ -71,7 +71,6 @@
             <Setter Property="Margin" Value="4,2"/><Setter Property="Height" Value="40"/><Setter Property="FontSize" Value="16"/><Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
                 <Grid><Border x:Name="Background" Background="Transparent" CornerRadius="5"/>
-                    <Border x:Name="Indicator" Background="{DynamicResource Accent}" Width="3" Height="17" HorizontalAlignment="Left" CornerRadius="2" Visibility="Collapsed"/>
                     <StackPanel Orientation="Horizontal" Margin="15,0" VerticalAlignment="Center">
                         <TextBlock Text="{TemplateBinding Tag}" FontFamily="Segoe MDL2 Assets" FontSize="17" Width="33" VerticalAlignment="Center"/>
                         <ContentPresenter VerticalAlignment="Center"/>
@@ -79,7 +78,7 @@
                 </Grid>
                 <ControlTemplate.Triggers>
                     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Background" Property="Background" Value="{DynamicResource NavHover}"/></Trigger>
-                    <Trigger Property="IsChecked" Value="True"><Setter TargetName="Background" Property="Background" Value="{DynamicResource NavSelected}"/><Setter TargetName="Indicator" Property="Visibility" Value="Visible"/></Trigger>
+                    <Trigger Property="IsChecked" Value="True"><Setter TargetName="Background" Property="Background" Value="{DynamicResource NavSelected}"/></Trigger>
                 </ControlTemplate.Triggers>
             </ControlTemplate></Setter.Value></Setter>
         </Style>
@@ -150,41 +149,35 @@
                 <Button x:Name="CloseButton" Style="{StaticResource CaptionButton}" Content="&#xE8BB;" Tag="Close" ToolTip="关闭窗口，继续在托盘运行" AutomationProperties.Name="关闭" Click="CloseClicked"/>
             </StackPanel>
         </Grid>
-        <Grid Grid.Row="1" Margin="0,12,0,16">
-            <Grid.RowDefinitions><RowDefinition Height="0"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <StackPanel Margin="24,16,16,0" Visibility="Collapsed">
-                <StackPanel Orientation="Horizontal">
-                    <Border Width="32" Height="32" CornerRadius="7" Background="#0067C0"><TextBlock Text="&#xE8F2;" FontFamily="Segoe MDL2 Assets" Foreground="White" FontSize="18" HorizontalAlignment="Center" VerticalAlignment="Center"/></Border>
-                    <TextBlock Text="VMNotify" FontSize="19" FontWeight="SemiBold" Margin="11,0,0,0" VerticalAlignment="Center"/>
-                </StackPanel>
-                <TextBlock Text="虚拟机消息提醒" Style="{StaticResource Secondary}" Margin="0,12,0,0"/>
+        <Grid x:Name="Sidebar" Grid.Row="1" Margin="0,12,0,16">
+            <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <StackPanel>
+                <RadioButton x:Name="OverviewNav" Style="{StaticResource Nav}" Content="概览" Tag="&#xE80F;" GroupName="Navigation" Checked="NavChecked"/>
+                <RadioButton x:Name="ConnectionNav" Style="{StaticResource Nav}" Content="虚拟机配置" Tag="&#xE968;" GroupName="Navigation" Checked="NavChecked"/>
+                <RadioButton x:Name="AppsNav" Style="{StaticResource Nav}" Content="应用管理" Tag="&#xE71D;" GroupName="Navigation" Checked="NavChecked" Click="AppsClicked"/>
+                <RadioButton x:Name="SettingsNav" Style="{StaticResource Nav}" Content="设置" Tag="&#xE713;" GroupName="Navigation" Checked="NavChecked"/>
             </StackPanel>
-            <StackPanel Grid.Row="1">
-                <RadioButton x:Name="OverviewNav" Style="{StaticResource Nav}" Content="概览" Tag="&#xE80F;" GroupName="Navigation" Checked="OverviewClicked"/>
-                <RadioButton x:Name="ConnectionNav" Style="{StaticResource Nav}" Content="虚拟机配置" Tag="&#xE968;" GroupName="Navigation" Checked="ConnectionClicked"/>
-                <RadioButton x:Name="AppsNav" Style="{StaticResource Nav}" Content="应用管理" Tag="&#xE71D;" GroupName="Navigation" Checked="AppsClicked"/>
-                <RadioButton x:Name="SettingsNav" Style="{StaticResource Nav}" Content="设置" Tag="&#xE713;" GroupName="Navigation" Checked="SettingsClicked"/>
-            </StackPanel>
-            <StackPanel Grid.Row="2" VerticalAlignment="Bottom">
+            <StackPanel Grid.Row="1" VerticalAlignment="Bottom">
                 <Grid x:Name="ConnectionBadge" Margin="24,8,12,12">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="16"/><ColumnDefinition/></Grid.ColumnDefinitions>
                     <Ellipse x:Name="ConnectionDot" Width="7" Height="7" Fill="{DynamicResource Muted}" VerticalAlignment="Center" HorizontalAlignment="Left"/>
                     <TextBlock x:Name="ConnectionLabel" Grid.Column="1" Text="未连接" FontSize="13" Foreground="{DynamicResource Muted}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
                 </Grid>
-                <RadioButton x:Name="AboutNav" Style="{StaticResource Nav}" Content="关于" Tag="&#xE946;" GroupName="Navigation" Checked="AboutClicked"/>
+                <RadioButton x:Name="AboutNav" Style="{StaticResource Nav}" Content="关于" Tag="&#xE946;" GroupName="Navigation" Checked="NavChecked"/>
             </StackPanel>
+            <Border x:Name="NavIndicator" Grid.RowSpan="2" Background="{DynamicResource Accent}" Width="3" Height="17" CornerRadius="2"
+                    Margin="4,0,0,0" VerticalAlignment="Top" HorizontalAlignment="Left" IsHitTestVisible="False">
+                <Border.RenderTransform><TranslateTransform x:Name="IndicatorOffset"/></Border.RenderTransform>
+            </Border>
         </Grid>
 
         <Grid Grid.Row="1" Grid.Column="1" Margin="16,12,6,12">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <StackPanel Margin="0,0,18,18">
-                <TextBlock x:Name="PageTitle" Text="概览" FontSize="24"/>
-                <TextBlock x:Name="PageDescription" Text="管理虚拟机连接与应用通知。" Foreground="{DynamicResource Muted}" Visibility="Collapsed"/>
-            </StackPanel>
+            <TextBlock x:Name="PageTitle" Text="概览" FontSize="24" Margin="0,0,18,18"/>
             <ScrollViewer x:Name="PageScroll" Grid.Row="1" Padding="0,0,18,0" Style="{StaticResource OverlayScroll}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" ScrollChanged="PageScrolled" PreviewMouseWheel="PageWheel">
                 <Grid>
                     <StackPanel x:Name="OverviewPage">
-                        <Border Style="{StaticResource Card}" Padding="24" Margin="0,0,0,22">
+                        <Border x:Name="StatusCard" Style="{StaticResource Card}" Padding="24" Margin="0,0,0,22">
                             <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="54"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                                 <TextBlock x:Name="StatusIcon" Text="&#xE8D7;" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource Accent}" FontSize="29" Margin="0,4,0,0"/>
                                 <StackPanel Grid.Column="1">
@@ -197,58 +190,68 @@
                                 </StackPanel>
                             </Grid>
                         </Border>
-                        <TextBlock Text="你的设置" FontWeight="SemiBold" Margin="0,0,0,10"/>
-                        <Border Style="{StaticResource Card}"><Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="38"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" FontSize="20" VerticalAlignment="Center"/>
-                            <StackPanel Grid.Column="1"><TextBlock Text="虚拟机连接"/><TextBlock x:Name="HostSummary" Text="尚未配置" Style="{StaticResource Secondary}"/></StackPanel>
-                            <Button Grid.Column="2" Content="管理连接" Click="ConnectionClicked"/>
-                        </Grid></Border>
-                        <Border Style="{StaticResource Card}"><Grid>
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="38"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <TextBlock Text="&#xE71D;" FontFamily="Segoe MDL2 Assets" FontSize="20" VerticalAlignment="Center"/>
-                            <StackPanel Grid.Column="1"><TextBlock Text="应用转发"/><TextBlock x:Name="AppsSummary" Text="连接后发现受支持的应用" Style="{StaticResource Secondary}"/></StackPanel>
-                            <Button Grid.Column="2" Content="选择应用" Click="AppsClicked"/>
-                        </Grid></Border>
-                        <TextBlock Text="最近提醒" FontWeight="SemiBold" Margin="0,25,0,10"/>
-                        <Border Style="{StaticResource Card}"><StackPanel><TextBlock x:Name="LastNotification" Text="还没有收到提醒"/><TextBlock Text="来自虚拟机的应用提醒会出现在 Windows 通知中。" Style="{StaticResource Secondary}"/></StackPanel></Border>
-                        <Grid Margin="0,22,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Button Content="测试本机通知" Click="TestClicked"/><TextBlock Grid.Column="1" Text="关闭窗口后，仍在系统托盘中运行。" Style="{StaticResource Secondary}" VerticalAlignment="Center" Margin="16,0,0,0"/></Grid>
+                        <StackPanel x:Name="OverviewLinks">
+                            <TextBlock Text="你的设置" FontWeight="SemiBold" Margin="0,0,0,10"/>
+                            <Border Style="{StaticResource Card}"><Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="38"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="&#xE7F4;" FontFamily="Segoe MDL2 Assets" FontSize="20" VerticalAlignment="Center"/>
+                                <StackPanel Grid.Column="1"><TextBlock Text="虚拟机连接"/><TextBlock x:Name="HostSummary" Text="尚未配置" Style="{StaticResource Secondary}"/></StackPanel>
+                                <Button Grid.Column="2" Content="管理连接" Click="ConnectionClicked"/>
+                            </Grid></Border>
+                            <Border Style="{StaticResource Card}"><Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="38"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="&#xE71D;" FontFamily="Segoe MDL2 Assets" FontSize="20" VerticalAlignment="Center"/>
+                                <StackPanel Grid.Column="1"><TextBlock Text="应用转发"/><TextBlock x:Name="AppsSummary" Text="连接后发现受支持的应用" Style="{StaticResource Secondary}"/></StackPanel>
+                                <Button Grid.Column="2" Content="选择应用" Click="AppsClicked"/>
+                            </Grid></Border>
+                        </StackPanel>
+                        <StackPanel x:Name="RecentAlerts">
+                            <TextBlock Text="最近提醒" FontWeight="SemiBold" Margin="0,25,0,10"/>
+                            <Border Style="{StaticResource Card}"><StackPanel><TextBlock x:Name="LastNotification" Text="还没有收到提醒"/><TextBlock Text="来自虚拟机的应用提醒会出现在 Windows 通知中。" Style="{StaticResource Secondary}"/></StackPanel></Border>
+                            <Grid Margin="0,22,0,0"><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions><Button Content="测试本机通知" Click="TestClicked"/><TextBlock Grid.Column="1" Text="关闭窗口后，仍在系统托盘中运行。" Style="{StaticResource Secondary}" VerticalAlignment="Center" Margin="16,0,0,0"/></Grid>
+                        </StackPanel>
                     </StackPanel>
 
                     <StackPanel x:Name="ConnectionPage" Visibility="Collapsed">
-                        <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
-                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Text="虚拟机地址"/><TextBlock Text="IP 地址或主机名" Style="{StaticResource Secondary}"/></StackPanel>
-                            <TextBox x:Name="HostInput" Grid.Column="1" AutomationProperties.Name="虚拟机地址"/>
-                        </Grid></Border>
-                        <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
-                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Text="登录用户"/><TextBlock Text="运行应用的 Linux 桌面账户" Style="{StaticResource Secondary}"/></StackPanel>
-                            <TextBox x:Name="UserInput" Grid.Column="1" AutomationProperties.Name="SSH 用户名"/>
-                        </Grid></Border>
-                        <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
-                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Text="端口"/><TextBlock Text="SSH 默认使用端口 22" Style="{StaticResource Secondary}"/></StackPanel>
-                            <TextBox x:Name="PortInput" Grid.Column="1" Text="22" AutomationProperties.Name="SSH 端口"/>
-                        </Grid></Border>
-                        <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
-                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Text="身份验证密钥"/><TextBlock Text="留空使用默认密钥或 ssh-agent" Style="{StaticResource Secondary}"/></StackPanel>
-                            <Grid Grid.Column="1"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBox x:Name="IdentityInput" AutomationProperties.Name="SSH 私钥路径"/><Button Grid.Column="1" Content="…" Margin="6,0,0,0" Padding="12,4" Click="BrowseKeyClicked" AutomationProperties.Name="浏览私钥"/></Grid>
-                        </Grid></Border>
-                        <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
-                            <StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Text="采集端路径"/><TextBlock Text="虚拟机内的可执行文件路径" Style="{StaticResource Secondary}"/></StackPanel>
-                            <TextBox x:Name="AgentInput" Grid.Column="1" AutomationProperties.Name="Linux 代理路径"/>
-                        </Grid></Border>
+                        <StackPanel x:Name="ConnectionDetails">
+                            <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Text="虚拟机地址"/><TextBlock Text="IP 地址或主机名" Style="{StaticResource Secondary}"/></StackPanel>
+                                <TextBox x:Name="HostInput" Grid.Column="1" AutomationProperties.Name="虚拟机地址"/>
+                            </Grid></Border>
+                            <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Text="登录用户"/><TextBlock Text="运行应用的 Linux 桌面账户" Style="{StaticResource Secondary}"/></StackPanel>
+                                <TextBox x:Name="UserInput" Grid.Column="1" AutomationProperties.Name="SSH 用户名"/>
+                            </Grid></Border>
+                            <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Text="端口"/><TextBlock Text="SSH 默认使用端口 22" Style="{StaticResource Secondary}"/></StackPanel>
+                                <TextBox x:Name="PortInput" Grid.Column="1" Text="22" AutomationProperties.Name="SSH 端口"/>
+                            </Grid></Border>
+                        </StackPanel>
+                        <StackPanel x:Name="ConnectionOptions">
+                            <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Text="身份验证密钥"/><TextBlock Text="留空使用默认密钥或 ssh-agent" Style="{StaticResource Secondary}"/></StackPanel>
+                                <Grid Grid.Column="1"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions><TextBox x:Name="IdentityInput" AutomationProperties.Name="SSH 私钥路径"/><Button Grid.Column="1" Content="…" Margin="6,0,0,0" Padding="12,4" Click="BrowseKeyClicked" AutomationProperties.Name="浏览私钥"/></Grid>
+                            </Grid></Border>
+                            <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="260"/></Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,16,0"><TextBlock Text="采集端路径"/><TextBlock Text="虚拟机内的可执行文件路径" Style="{StaticResource Secondary}"/></StackPanel>
+                                <TextBox x:Name="AgentInput" Grid.Column="1" AutomationProperties.Name="Linux 代理路径"/>
+                            </Grid></Border>
+                        </StackPanel>
                     </StackPanel>
                     <StackPanel x:Name="SettingsPage" Visibility="Collapsed">
-                        <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <StackPanel Margin="0,0,20,0" VerticalAlignment="Center"><TextBlock Text="启动后自动连接"/><TextBlock Text="打开 VMNotify 时，自动连接上次配置的虚拟机。" Style="{StaticResource Secondary}"/></StackPanel><CheckBox x:Name="AutoConnectInput" Grid.Column="1" Style="{StaticResource Switch}" AutomationProperties.Name="启动后自动连接"/>
-                        </Grid></Border>
-                        <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <StackPanel Margin="0,0,20,0" VerticalAlignment="Center"><TextBlock Text="登录 Windows 时启动"/><TextBlock Text="登录当前 Windows 账户后运行 VMNotify。" Style="{StaticResource Secondary}"/></StackPanel><CheckBox x:Name="StartupInput" Grid.Column="1" Style="{StaticResource Switch}" AutomationProperties.Name="登录 Windows 后启动"/>
-                        </Grid></Border>
-                        <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <StackPanel Margin="0,0,20,0" VerticalAlignment="Center"><TextBlock Text="静默启动"/><TextBlock Text="启动时仅显示托盘图标；双击托盘图标打开窗口。" Style="{StaticResource Secondary}"/></StackPanel>
-                            <CheckBox x:Name="SilentStartupInput" Grid.Column="1" Style="{StaticResource Switch}" AutomationProperties.Name="静默启动"/>
-                        </Grid></Border>
-                        <Border Style="{StaticResource Card}"><StackPanel>
+                        <StackPanel x:Name="StartupOptions">
+                            <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,20,0" VerticalAlignment="Center"><TextBlock Text="启动后自动连接"/><TextBlock Text="打开 VMNotify 时，自动连接上次配置的虚拟机。" Style="{StaticResource Secondary}"/></StackPanel><CheckBox x:Name="AutoConnectInput" Grid.Column="1" Style="{StaticResource Switch}" AutomationProperties.Name="启动后自动连接"/>
+                            </Grid></Border>
+                            <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,20,0" VerticalAlignment="Center"><TextBlock Text="登录 Windows 时启动"/><TextBlock Text="登录当前 Windows 账户后运行 VMNotify。" Style="{StaticResource Secondary}"/></StackPanel><CheckBox x:Name="StartupInput" Grid.Column="1" Style="{StaticResource Switch}" AutomationProperties.Name="登录 Windows 后启动"/>
+                            </Grid></Border>
+                            <Border Style="{StaticResource Card}"><Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,20,0" VerticalAlignment="Center"><TextBlock Text="静默启动"/><TextBlock Text="启动时仅显示托盘图标；双击托盘图标打开窗口。" Style="{StaticResource Secondary}"/></StackPanel>
+                                <CheckBox x:Name="SilentStartupInput" Grid.Column="1" Style="{StaticResource Switch}" AutomationProperties.Name="静默启动"/>
+                            </Grid></Border>
+                        </StackPanel>
+                        <Border x:Name="ScheduleCard" Style="{StaticResource Card}"><StackPanel>
                             <Grid><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <StackPanel Margin="0,0,20,0"><TextBlock Text="定时连接"/><TextBlock Text="按 Windows 本机时间连接和断开，支持跨午夜。开启后优先于启动自动连接；程序需在托盘运行。" Style="{StaticResource Secondary}"/></StackPanel>
                                 <CheckBox x:Name="ScheduleInput" Grid.Column="1" Style="{StaticResource Switch}" AutomationProperties.Name="定时连接"/>
@@ -289,26 +292,28 @@
                     </StackPanel>
 
                     <StackPanel x:Name="AppsPage" Visibility="Collapsed">
-                        <TextBlock Text="为每个应用选择通知条件：闪烁、颜色、图标状态或图标名称；状态解除后停止提醒。" Style="{StaticResource Secondary}" Margin="0,0,0,12"/>
-                        <Border Style="{StaticResource Card}" Background="{DynamicResource InfoBackground}" Margin="0,0,0,18">
-                            <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                                <TextBlock Text="&#xE946;" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource Accent}" FontSize="17" VerticalAlignment="Center"/>
-                                <TextBlock Grid.Column="1" Text="自动探测运行中应用的托盘提醒能力，无需配置应用名单。自动探测应用的消息识别效果需实际验证；开关即时生效，选择自动保存。" Foreground="{DynamicResource Muted}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        <StackPanel x:Name="AppTools">
+                            <TextBlock Text="为每个应用选择通知条件：闪烁、颜色、图标状态或图标名称；状态解除后停止提醒。" Style="{StaticResource Secondary}" Margin="0,0,0,12"/>
+                            <Border Style="{StaticResource Card}" Background="{DynamicResource InfoBackground}" Margin="0,0,0,18">
+                                <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="30"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                    <TextBlock Text="&#xE946;" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource Accent}" FontSize="17" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" Text="自动探测运行中应用的托盘提醒能力，无需配置应用名单。自动探测应用的消息识别效果需实际验证；开关即时生效，选择自动保存。" Foreground="{DynamicResource Muted}" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                </Grid>
+                            </Border>
+                            <TextBlock x:Name="AgentVersionStatus" Style="{StaticResource Secondary}" Margin="0,0,0,12" Visibility="Collapsed"/>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBlock x:Name="AppListHeading" Text="可转发的应用" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                <Button x:Name="RediscoverButton" Grid.Column="1" Content="重新探测托盘图标" MinWidth="220" Click="RediscoverClicked" IsEnabled="False"/>
                             </Grid>
-                        </Border>
-                        <TextBlock x:Name="AgentVersionStatus" Style="{StaticResource Secondary}" Margin="0,0,0,12" Visibility="Collapsed"/>
-                        <Grid Margin="0,0,0,10">
-                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <TextBlock x:Name="AppListHeading" Text="可转发的应用" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                            <Button x:Name="RediscoverButton" Grid.Column="1" Content="重新探测托盘图标" MinWidth="220" Click="RediscoverClicked" IsEnabled="False"/>
-                        </Grid>
-                        <TextBlock x:Name="RediscoverStatus" Style="{StaticResource Secondary}" Margin="0,0,0,10" Visibility="Collapsed"/>
-                        <Grid Margin="0,0,0,14">
-                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <TextBlock Text="搜索应用" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                            <TextBox x:Name="AppSearchInput" Grid.Column="1" TextChanged="AppSearchChanged" AutomationProperties.Name="搜索应用" ToolTip="按应用名称或标识搜索"/>
-                            <Button x:Name="IgnoredAppsButton" Grid.Column="2" Content="已忽略的应用（0）" Margin="12,0,0,0" Click="IgnoredAppsClicked"/>
-                        </Grid>
+                            <TextBlock x:Name="RediscoverStatus" Style="{StaticResource Secondary}" Margin="0,0,0,10" Visibility="Collapsed"/>
+                            <Grid Margin="0,0,0,14">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="搜索应用" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                                <TextBox x:Name="AppSearchInput" Grid.Column="1" TextChanged="AppSearchChanged" AutomationProperties.Name="搜索应用" ToolTip="按应用名称或标识搜索"/>
+                                <Button x:Name="IgnoredAppsButton" Grid.Column="2" Content="已忽略的应用（0）" Margin="12,0,0,0" Click="IgnoredAppsClicked"/>
+                            </Grid>
+                        </StackPanel>
                         <Border x:Name="EmptyApps" Style="{StaticResource Card}" Padding="24,30">
                             <StackPanel><TextBlock x:Name="EmptyAppsTitle" Text="尚未发现应用" FontSize="17" FontWeight="SemiBold"/><TextBlock x:Name="EmptyAppsDetail" Text="连接虚拟机并启动需要提醒的应用；探测到可监听的托盘接口后会自动显示。" Style="{StaticResource Secondary}" Margin="0,10,0,0"/></StackPanel>
                         </Border>
@@ -329,23 +334,25 @@
                         </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
                     </StackPanel>
                     <StackPanel x:Name="AboutPage" Visibility="Collapsed">
-                        <Border Style="{StaticResource Card}"><StackPanel>
+                        <Border x:Name="AboutDetails" Style="{StaticResource Card}"><StackPanel>
                             <TextBlock Text="VMNotify" FontSize="22" FontWeight="SemiBold"/>
                             <TextBlock Text="将虚拟机应用提醒转发到 Windows。" Style="{StaticResource Secondary}" Margin="0,6,0,12"/>
                             <TextBlock x:Name="AboutVersion"/>
                             <TextBlock x:Name="AboutBuild" Style="{StaticResource Secondary}"/>
                             <TextBlock Margin="0,12,0,0"><Hyperlink Click="RepositoryClicked" Foreground="{DynamicResource Accent}">GitHub · Aegyce/VMNotify</Hyperlink></TextBlock>
                         </StackPanel></Border>
-                        <Border Style="{StaticResource Card}"><StackPanel>
-                            <TextBlock Text="应用更新" FontWeight="SemiBold"/>
-                            <TextBlock x:Name="UpdateStatus" Text="点击检查更新，获取 GitHub 上的最新正式版本。" Style="{StaticResource Secondary}" Margin="0,6,0,12"/>
-                            <WrapPanel>
-                                <Button x:Name="CheckUpdateButton" Content="检查更新" Click="CheckUpdateClicked" Margin="0,0,8,0"/>
-                                <Button x:Name="DownloadUpdateButton" Content="下载并升级" Click="DownloadUpdateClicked" IsEnabled="False"/>
-                            </WrapPanel>
-                            <ProgressBar x:Name="UpdateProgress" Height="4" Margin="0,12,0,0" Minimum="0" Maximum="100" Visibility="Collapsed"/>
-                        </StackPanel></Border>
-                        <TextBlock Text="下载校验完成后自动打开升级向导并退出当前程序。下次启动时自动清理之前下载的安装包。" Style="{StaticResource Secondary}" Margin="0,10,0,0"/>
+                        <StackPanel x:Name="UpdateDetails">
+                            <Border Style="{StaticResource Card}"><StackPanel>
+                                <TextBlock Text="应用更新" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="UpdateStatus" Text="点击检查更新，获取 GitHub 上的最新正式版本。" Style="{StaticResource Secondary}" Margin="0,6,0,12"/>
+                                <WrapPanel>
+                                    <Button x:Name="CheckUpdateButton" Content="检查更新" Click="CheckUpdateClicked" Margin="0,0,8,0"/>
+                                    <Button x:Name="DownloadUpdateButton" Content="下载并升级" Click="DownloadUpdateClicked" IsEnabled="False"/>
+                                </WrapPanel>
+                                <ProgressBar x:Name="UpdateProgress" Height="4" Margin="0,12,0,0" Minimum="0" Maximum="100" Visibility="Collapsed"/>
+                            </StackPanel></Border>
+                            <TextBlock Text="下载校验完成后自动打开升级向导并退出当前程序。下次启动时自动清理之前下载的安装包。" Style="{StaticResource Secondary}" Margin="0,10,0,0"/>
+                        </StackPanel>
                     </StackPanel>
                 </Grid>
             </ScrollViewer>

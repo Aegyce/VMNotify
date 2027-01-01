@@ -40,7 +40,6 @@ public partial class MainWindow
         catch (OperationCanceledException) { }
         catch (Exception ex) { Diagnostics.Write("Update cleanup failed: " + ex.Message); }
     }
-    private void AboutClicked(object sender, RoutedEventArgs e) => SelectPage(3);
     private async Task PreviewUpdateCleanup(string directory)
     {
         var original = updates;

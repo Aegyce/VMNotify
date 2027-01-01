@@ -8,7 +8,6 @@ public partial class MainWindow
 {
     private RulePage OpenRules(string id, string name, Func<IconObservation[]> readIcons)
     {
-        SelectPage(2);
         var page = new RulePage(name, saved.Rules.GetValueOrDefault(id), readIcons, () => ReadIconHistory(id, readIcons));
         page.BackRequested += () => SelectPage(2);
         page.SaveRequested += rule => {
@@ -136,6 +135,10 @@ public partial class MainWindow
             page = OpenRules(previewId, "aTrustTray2", () => [icon]);
             page.ResetButton.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
             if (saved.Rules.ContainsKey(previewId) || RulesHost.Content != null) throw new InvalidOperationException("Reset must remove the saved rule");
+            OpenRules(previewId, "aTrustTray2", () => [icon]);
+            AppsNav.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            if (RulesHost.Content != null || AppsPage.Visibility != Visibility.Visible)
+                throw new InvalidOperationException("Clicking the selected Apps tab must return from rules");
         } finally { saved = before; receiver.SetRules(saved.Rules); Width = 1024; SelectPage(2); }
     }
 }

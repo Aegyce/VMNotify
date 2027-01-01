@@ -39,6 +39,8 @@ internal sealed class AppChoice : System.ComponentModel.INotifyPropertyChanged
 
 public partial class MainWindow : Window
 {
+    private readonly (FrameworkElement Body, System.Windows.Controls.RadioButton Tab, FrameworkElement? Footer)[] pages;
+    private int currentPage;
     private readonly Receiver receiver = new();
     private readonly System.Windows.Forms.NotifyIcon tray;
     private readonly System.Drawing.Icon trayIcon;
@@ -73,6 +75,13 @@ public partial class MainWindow : Window
         previewMode = preview;
         if (!preview) Diagnostics.Write("Application started");
         InitializeComponent();
+        pages = [
+            (OverviewPage, OverviewNav, null), (ConnectionPage, ConnectionNav, ConnectionFooter),
+            (AppsPage, AppsNav, null), (AboutPage, AboutNav, null),
+            (SettingsPage, SettingsNav, SettingsFooter), (RulesHost, AppsNav, null)
+        ];
+        Sidebar.SizeChanged += (_, _) => PositionIndicator(false);
+        IsVisibleChanged += PreparePages;
         receiver.AuthorizationHelper = Environment.ProcessPath;
         receiver.ConfirmHost = ConfirmSshHost;
         var build = typeof(MainWindow).Assembly.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
@@ -210,33 +219,7 @@ public partial class MainWindow : Window
 
     [DllImport("user32.dll")]
     private static extern IntPtr SendMessage(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam);
-    private void SelectPage(int index)
-    {
-        if (OverviewPage == null) return;
-        if (index != 5) RulesHost.Content = null;
-        RulesHost.Visibility = index == 5 ? Visibility.Visible : Visibility.Collapsed;
-        PageScroll.Visibility = index == 5 ? Visibility.Collapsed : Visibility.Visible;
-        suppressScrollUntil = DateTime.UtcNow.AddMilliseconds(120);
-        PageScroll.ScrollToTop();
-        HideScrollbarImmediately();
-        OverviewPage.Visibility = index == 0 ? Visibility.Visible : Visibility.Collapsed;
-        ConnectionPage.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
-        AppsPage.Visibility = index == 2 ? Visibility.Visible : Visibility.Collapsed;
-        AboutPage.Visibility = index == 3 ? Visibility.Visible : Visibility.Collapsed;
-        SettingsPage.Visibility = index == 4 ? Visibility.Visible : Visibility.Collapsed;
-        SettingsFooter.Visibility = index == 4 ? Visibility.Visible : Visibility.Collapsed;
-        ConnectionFooter.Visibility = index == 1 ? Visibility.Visible : Visibility.Collapsed;
-        PageTitle.Text = new[] { "概览", "虚拟机配置", "应用管理", "关于", "设置", "应用管理 / 通知规则" }[index];
-        PageDescription.Text = new[] { "管理虚拟机连接与应用通知。", "设置与 Linux 虚拟机的连接方式。", "选择哪些应用可以在这台电脑上提醒你。", "版本与更新", "管理启动行为与定时连接。", "设置当前应用的提醒方式。" }[index];
-        if (index == 0) OverviewNav.IsChecked = true;
-        else if (index == 1) ConnectionNav.IsChecked = true;
-        else if (index is 2 or 5) AppsNav.IsChecked = true;
-        else if (index == 3) AboutNav.IsChecked = true; else SettingsNav.IsChecked = true;
-    }
-    private void OverviewClicked(object sender, RoutedEventArgs e) => SelectPage(0);
-    private void ConnectionClicked(object sender, RoutedEventArgs e) => SelectPage(1);
-    private void SettingsClicked(object sender, RoutedEventArgs e) => SelectPage(4);
-    private void AppsClicked(object sender, RoutedEventArgs e) => SelectPage(2);
+
     internal void InitializeNotifications()
     {
         try {
@@ -282,6 +265,11 @@ public partial class MainWindow : Window
         AppListHeading.Text = $"{(showingIgnored ? "已忽略的应用" : "可转发的应用")}（{filtered.Length}）";
         IgnoredAppsButton.Content = showingIgnored ? "返回应用列表" : $"已忽略的应用（{saved.IgnoredApps.Count}）";
         RefreshTrayImages(snapshot ?? receiver.SnapshotIcons());
+        // Discovery can finish after the window's first frame.
+        if (IsVisible && !AppsPage.IsVisible && AppItems.HasItems)
+            Dispatcher.InvokeAsync(() => {
+                if (IsVisible && !quitting && AppsPage.Visibility == Visibility.Collapsed) PrepareControl(AppItems);
+            }, DispatcherPriority.ApplicationIdle);
     }
     private void RefreshTrayImages(ILookup<string, IconObservation> snapshot) {
         var inScope = previewMode || activeIconScope == IconHistory.Scope(saved);
@@ -508,6 +496,13 @@ public partial class MainWindow : Window
         }
         foreach (bool light in new[] { false, true }) {
             SystemTheme.Apply(this, light);
+            // Exercise the sidebar event path, including a change before the next layout pass.
+            ConnectionNav.IsChecked = true;
+            SettingsNav.IsChecked = true;
+            OverviewNav.IsChecked = true;
+            UpdateLayout();
+            if (!OverviewPage.IsVisible || SettingsFooter.IsVisible || ConnectionFooter.IsVisible || transition != null)
+                throw new InvalidOperationException("Rapid navigation left stale content or blocked input");
             PreviewTrayMenu(directory, light);
             await PreviewSshHost(directory, light);
             await PreviewRules(directory, light);
@@ -517,6 +512,11 @@ public partial class MainWindow : Window
                 throw new InvalidOperationException("Control text did not follow theme");
             for (int i = 0; i < names.Length; i++) {
                 SelectPage(i); UpdateLayout(); await Task.Delay(150); HideScrollbarImmediately();
+                var (body, tab, footer) = pages[i];
+                var center = tab.TranslatePoint(new System.Windows.Point(0, tab.ActualHeight / 2), Sidebar).Y;
+                if (!body.IsVisible || tab.IsChecked != true || footer?.IsVisible == false || PageTitle.Text != (string)tab.Content ||
+                    Math.Abs(IndicatorOffset.Y + NavIndicator.Height / 2 - center) > 1 || transition != null)
+                    throw new InvalidOperationException("Navigation state mismatch: " + names[i]);
                 Capture(names[i] + (light ? "-light" : "-dark"));
                 if (i == 2) {
                     Width = 900; UpdateLayout();
