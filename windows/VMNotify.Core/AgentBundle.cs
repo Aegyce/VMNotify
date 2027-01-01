@@ -10,6 +10,13 @@ public sealed record BundledAgent(string Architecture, string Version, string Sh
 public sealed class AgentBundle(string directory)
 {
     public bool Exists => File.Exists(Path.Combine(directory, "manifest.json"));
+    // The agent reports its Cargo package version independently of the Windows release.
+    private static Version ParseAgentVersion(string text)
+    {
+        if (!Regex.IsMatch(text, @"\A[0-9]+\.[0-9]+\.[0-9]+\z") || !Version.TryParse(text, out var version))
+            throw new InvalidDataException("采集端版本号格式不受支持。");
+        return version;
+    }
     public BundledAgent[] ReadManifest()
     {
         var path = Path.Combine(directory, "manifest.json");
@@ -18,7 +25,7 @@ public sealed class AgentBundle(string directory)
         if (entries.Length != 2 || !entries.Select(e => e.Architecture).Order().SequenceEqual(new[] { "aarch64", "x86_64" }))
             throw new InvalidDataException("内置采集端必须包含 Linux x64 和 ARM64。");
         foreach (var entry in entries) {
-            _ = Updates.ParseVersion(entry.Version);
+            _ = ParseAgentVersion(entry.Version);
             if (!Regex.IsMatch(entry.Sha256, "\\A[a-fA-F0-9]{64}\\z") || entry.Size is <= 0 or > 67108864)
                 throw new InvalidDataException("内置采集端校验信息无效。");
         }
@@ -32,7 +39,7 @@ public sealed class AgentBundle(string directory)
         var entry = ReadManifest().SingleOrDefault(e => e.Architecture == parts[1])
             ?? throw new InvalidDataException("虚拟机架构不受支持：" + parts[1]);
         // Unknown/custom version output is rejected, and newer agents are never downgraded.
-        return (entry, parts[2] == "missing" || Updates.ParseVersion(parts[2]) < Updates.ParseVersion(entry.Version));
+        return (entry, parts[2] == "missing" || ParseAgentVersion(parts[2]) < ParseAgentVersion(entry.Version));
     }
 
     public async Task<byte[]> ReadVerified(BundledAgent entry, CancellationToken token)

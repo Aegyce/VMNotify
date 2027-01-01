@@ -13,12 +13,13 @@ public sealed class Updates(HttpClient client, string directory)
     public const string RepositoryUrl = "https://github.com/Aegyce/VMNotify";
     public const string LatestUrl = RepositoryUrl + "/releases/latest";
     private const long MaximumSize = 512L * 1024 * 1024;
-    private static readonly Regex FilePattern = new(@"\AVMNotify-\d+\.\d+\.\d+-win-(x86|x64|arm64)-setup\.exe\z");
+    private const string VersionPattern = @"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)";
+    private static readonly Regex FilePattern = new(@"\AVMNotify-" + VersionPattern + @"-win-(x86|x64|arm64)-setup\.exe\z");
     public static Version ParseVersion(string text)
     {
-        text = text.Split('+')[0].TrimStart('v');
-        if (!Regex.IsMatch(text, @"\A\d+\.\d+\.\d+\z")) throw new InvalidDataException("更新版本号格式不受支持。");
-        return Version.Parse(text);
+        if (!Regex.IsMatch(text, @"\A" + VersionPattern + @"\z") || !Version.TryParse(text, out var version))
+            throw new InvalidDataException("Windows 版本号必须为 X.Y 格式。");
+        return version;
     }
 
     public async Task<ReleaseUpdate?> Check(string currentVersion, string architecture, CancellationToken token)
@@ -33,7 +34,7 @@ public sealed class Updates(HttpClient client, string directory)
         var uri = latest.RequestMessage?.RequestUri;
         // GitHub redirects moved/renamed repositories to their canonical release URL.
         var tag = uri == null ? Match.Empty : Regex.Match(uri.AbsolutePath,
-            @"\A/(?<owner>[A-Za-z0-9][A-Za-z0-9-]*)/(?<repo>[A-Za-z0-9][A-Za-z0-9_.-]*)/releases/tag/v(?<version>\d+\.\d+\.\d+)\z");
+            @"\A/(?<owner>[A-Za-z0-9][A-Za-z0-9-]*)/(?<repo>[A-Za-z0-9][A-Za-z0-9_.-]*)/releases/tag/v(?<version>" + VersionPattern + @")\z");
         if (uri?.Scheme != "https" || uri.Host != "github.com" || uri.UserInfo.Length != 0 || !uri.IsDefaultPort || !tag.Success)
             throw new InvalidDataException("无法确认 GitHub 正式发布版本，请打开发布页面下载。");
         var version = ParseVersion(tag.Groups["version"].Value);

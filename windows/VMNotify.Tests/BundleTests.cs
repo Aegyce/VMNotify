@@ -31,7 +31,7 @@ internal static class BundleTests
             if (!bundle.Select("vmnotify-bootstrap x86_64 missing").Install || !bundle.Select("vmnotify-bootstrap x86_64 0.1.2").Install
                 || bundle.Select("vmnotify-bootstrap x86_64 0.1.4").Install || bundle.Select("vmnotify-bootstrap x86_64 0.2.0").Install
                 || bundle.Select("vmnotify-bootstrap aarch64 0.1.2").Agent.Architecture != "aarch64") throw new Exception("Bundle version/architecture selection failed");
-            foreach (var input in new[] { "vmnotify-bootstrap i686 missing", "vmnotify-bootstrap x86_64 unknown" }) {
+            foreach (var input in new[] { "vmnotify-bootstrap i686 missing", "vmnotify-bootstrap x86_64 unknown", "vmnotify-bootstrap x86_64 1.0" }) {
                 try { bundle.Select(input); } catch (InvalidDataException) { continue; }
                 throw new Exception("Invalid bootstrap accepted");
             }

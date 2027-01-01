@@ -46,7 +46,7 @@ public partial class MainWindow
         var original = updates;
         var folder = Path.Combine(directory, "startup-cleanup-test");
         Directory.CreateDirectory(folder);
-        var installer = Path.Combine(folder, "VMNotify-0.1.0-win-x64-setup.exe");
+        var installer = Path.Combine(folder, "VMNotify-1.0-win-x64-setup.exe");
         await File.WriteAllTextAsync(installer, "test installer");
         await File.WriteAllTextAsync(installer + ".json", "{}");
         await File.WriteAllTextAsync(installer + ".partial", "incomplete");
