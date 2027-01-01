@@ -1,14 +1,16 @@
-param([Parameter(Mandatory)][string]$PublishDir, [Parameter(Mandatory)][string]$OutputDirectory)
+param([Parameter(Mandatory)][string]$PublishDir)
 $ErrorActionPreference = 'Stop'
-$directory = Join-Path ([IO.Path]::GetFullPath($OutputDirectory)) ([Guid]::NewGuid().ToString('N'))
+# Use the same settings path as the installed application, only in a clean test profile.
+$directory = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'VMNotify'
 New-Item -ItemType Directory -Force $directory | Out-Null
-Copy-Item "$PublishDir\*" $directory -Recurse
-Set-Content "$directory\portable.marker" 'Startup test uses isolated settings.'
+$settings = Join-Path $directory 'settings.json'
 foreach ($silent in @($false, $true)) {
-    @{ AutoConnect=$false; SilentStartup=$silent; ScheduleEnabled=$false; EnabledApps=@() } |
-        ConvertTo-Json | Set-Content "$directory\settings.json" -Encoding utf8
-    $process=Start-Process "$directory\VMNotify.exe" -PassThru
+    $json = @{ AutoConnect=$false; SilentStartup=$silent; ScheduleEnabled=$false; EnabledApps=@() } | ConvertTo-Json
+    $process=$null
+    $stream=[IO.File]::Open($settings, [IO.FileMode]::CreateNew)
     try {
+        try { $stream.Write([Text.Encoding]::UTF8.GetBytes($json)) } finally { $stream.Dispose() }
+        $process=Start-Process "$PublishDir\VMNotify.exe" -PassThru
         $visible=$false
         for ($i=0; $i -lt 80; $i++) {
             Start-Sleep -Milliseconds 100
@@ -23,6 +25,7 @@ foreach ($silent in @($false, $true)) {
         if (!$silent -and !$visible) { throw 'Normal startup did not display the main window' }
         Write-Output "PASS: startup SilentStartup=$silent, visible=$visible, process remains running"
     } finally {
-        if (!$process.HasExited) { Stop-Process -Id $process.Id; $process.WaitForExit(3000) | Out-Null }
+        if ($process -and !$process.HasExited) { Stop-Process -Id $process.Id; $process.WaitForExit(3000) | Out-Null }
+        if ([IO.File]::ReadAllText($settings) -ceq $json) { Remove-Item -LiteralPath $settings }
     }
 }

@@ -14,7 +14,7 @@ Forward application attention events from Linux virtual machines to your Windows
 - **托盘快捷操作**：右键托盘图标，选择“连接虚拟机”使用已保存的配置，或选择“断开虚拟机”停止连接和自动重试。尚未配置时，“连接虚拟机”会打开虚拟机配置页。托盘操作不会保存页面中尚未提交的修改。菜单与主窗口同步切换浅色和深色主题。
 - **自动应用探测**：周期性枚举虚拟机桌面的 StatusNotifierItem 托盘应用，探测可读取的关注状态、图标像素或图标名称，无需预先配置进程名单。扫描完成约 5 秒后开始下一轮。首次运行默认不选择任何应用，用户从识别列表中主动开启转发；后续保留选择，新发现的应用不会自动开启。
 - **提醒能力**：支持 `NeedsAttention` 状态及托盘图标连续变化检测。蓝信保留已验证适配与原应用 ID；其他应用标注“自动探测 · 消息识别效果待验证”。接口可监听不代表图标变化一定是聊天消息，不读取聊天内容，也不统计消息条数。
-- Windows x86、x64、ARM64 各提供 EXE 安装程序和 Portable ZIP，均不包含 .NET 运行时。需要预先安装与包架构一致的 **.NET Desktop Runtime 10.0**（建议最新 10.0 补丁版），以及 Windows OpenSSH 客户端。
+- Windows x86、x64、ARM64 各提供 EXE 安装程序，均不包含 .NET 运行时。需要预先安装与包架构一致的 **.NET Desktop Runtime 10.0**（建议最新 10.0 补丁版），以及 Windows OpenSSH 客户端。
 - Linux 提供 x86_64、aarch64 静态 musl 构建。现场验证以麒麟 V10 SP1 / UKUI / x86_64 为准，其他桌面需测试。
 
 ## 工作方式
@@ -42,28 +42,28 @@ Windows 客户端版本以 `windows/VERSION` 为准；“关于”页面显示�
 
 “关于”支持手动检查 GitHub 最新正式 Release。首次打开不会自动联网检查。下载缓存保存于系统当前用户的 `%LOCALAPPDATA%\VMNotify\Updates`，下次启动自动清理。下载完成和启动安装前均校验 GitHub Release 提供的 SHA-256；这是完整性校验，不是代码签名。未发布 Release、缺少对应架构附件、网络错误均会显示具体提示。
 
-发布 Windows 更新时，修改 `windows/VERSION`（递增的 `主.次` 稳定版本号）并更新 `CHANGELOG.md`，将提交推送或合并到 `main`。GitHub Actions 先测试并构建 Linux x64/ARM64 采集端，再将两种架构打入每个 Windows x86/x64/ARM64 安装版和便携版。Release 只发布这六个 Windows 包和一个校验文件，不再单独发布 Linux 包。附件先上传至草稿，全部成功后才公开；应用内更新会识别对应架构的安装包。
+发布 Windows 更新时，修改 `windows/VERSION`（递增的 `主.次` 稳定版本号）并更新 `CHANGELOG.md`，将提交推送或合并到 `main`。GitHub Actions 先测试并构建 Linux x64/ARM64 采集端，再将两种架构打入每个 Windows 安装程序。Release 发布 x86、x64、ARM64 三个安装程序和一个校验文件。附件先上传至草稿，全部成功后才公开；应用内更新会识别对应架构的安装包。
 
 Release 说明由 `scripts/release-notes.ps1` 自动提取 `CHANGELOG.md` 中与 `windows/VERSION` 对应的章节，并附上下载、运行环境和升级说明；缺少章节、重复章节或空更新内容会阻止发布。修改当前版本的更新记录后，独立的 `release-notes.yml` 工作流会自动同步已发布 Release 的正文，保留原标签、发布日期和附件，不需要重新打包或递增产品版本。新版本尚未发布时，由构建工作流在发布时写入说明。
 
 普通代码提交仍执行 CI，但不发布；PR 不发布。失败后可重跑工作流，或在 `main` 手动运行以补发当前版本。已公开的版本不会覆盖，同名标签指向不同提交时会停止；并发发布不会将较旧版本设为最新。发布使用仓库自带 `GITHUB_TOKEN`，无需配置个人令牌，仓库组织策略需允许发布任务使用 `contents: write`。Linux 代理版本取自 `agent/Cargo.toml`，可与 Windows 版本独立。
 
-1. Linux 采集端已内置，无需单独下载。安装版将文件放在程序目录的 `linux-agent/`，便携版也包含此目录，请保留完整目录结构。连接时自动识别虚拟机 x64/ARM64 架构：不存在则安装，版本较旧则升级，相同或较新版本直接使用。传输前及远端落盘后校验 SHA-256，验证可执行文件版本后原子替换；传输或校验失败保留原文件。默认部署到桌面用户的 `~/.local/bin/vmnotify-agent`，无须 sudo；自定义路径需该用户有写入权限。麒麟若禁止运行该二进制，请按所在环境的应用准入流程授权。
+1. Linux 采集端已内置，无需单独下载。安装程序将两个架构的文件放在程序目录的 `linux-agent/` 中。连接时自动识别虚拟机 x64/ARM64 架构：不存在则安装，版本较旧则升级，相同或较新版本直接使用。传输前及远端落盘后校验 SHA-256，验证可执行文件版本后原子替换；传输或校验失败保留原文件。默认部署到桌面用户的 `~/.local/bin/vmnotify-agent`，无须 sudo；自定义路径需该用户有写入权限。麒麟若禁止运行该二进制，请按所在环境的应用准入流程授权。
 
 2. 在虚拟机上为桌面用户配置 SSH 公钥登录。Windows 设置 → 可选功能可安装 OpenSSH 客户端。密钥可以由 ssh-agent 管理，或在 VMNotify 中填写私钥路径；加密私钥请先载入 ssh-agent。无需提前在终端接受主机指纹，首次连接可直接在 VMNotify 弹窗中核对并授权。弹窗授权的是主机身份，仍需有效的登录密钥，不收集或保存 SSH 密码。
 
-3. 从 [微软官网下载页](https://dotnet.microsoft.com/download/dotnet/10.0) 安装对应 x86 / x64 / ARM64 的 **.NET Desktop Runtime 10.0**；普通 .NET Runtime、ASP.NET Core Runtime 或 .NET Framework 不能替代它。运行 Windows 安装包，或将 Portable ZIP 解压到可写目录后运行 `VMNotify.exe`。安装器在写入文件前检查对应架构的运行时，缺少时提示下载地址并阻止继续，可安装依赖后重试；不会自动下载运行时。便携版由程序启动器提示缺少依赖。旧自包含便携版请解压到新目录，只迁移 `settings.json`。
+3. 从 [微软官网下载页](https://dotnet.microsoft.com/download/dotnet/10.0) 安装对应 x86 / x64 / ARM64 的 **.NET Desktop Runtime 10.0**；普通 .NET Runtime、ASP.NET Core Runtime 或 .NET Framework 不能替代它。运行 Windows 安装包。安装器在写入文件前检查对应架构的运行时，缺少时提示下载地址并阻止继续，可安装依赖后重试；不会自动下载运行时。
 4. 填写主机、桌面用户名及端口。代理路径默认 `.local/bin/vmnotify-agent`（相对远端用户主目录，不要写 `~`），也可以填写绝对路径。
 5. 点击“保存并连接”。首次遇到未知主机时核对弹窗指纹，点击“信任并连接”。连接后在虚拟机中启动需要提醒的应用，探测到可监听的托盘接口后自动出现在列表中，勾选即可转发；选择即时生效并保存。未运行的未知应用无法探测，空列表不代表所有 Linux 应用均不支持通知。
-6. 点击“测试本机通知”可检查 Windows 显示效果。通知使用 Windows App SDK `AppNotificationManager`，安装版与便携版首次启动时自动注册；通知横幅消失、虚拟机断开或程序退出后，仍可在 Windows 通知中心查看，最长保留 7 天，用户和系统仍可提前清除。点击通知打开 VMNotify；发送失败会显示在“最近通知”并写入诊断日志。首次检测到关注状态或闪烁后提醒；持续需要关注期间默认每 3 分钟重复。所有实例停止关注、取消应用选择、断开连接后不再重复。旧版气泡通知不会补入历史。
+6. 点击“测试本机通知”可检查 Windows 显示效果。通知使用 Windows App SDK `AppNotificationManager`，首次启动时自动注册；通知横幅消失、虚拟机断开或程序退出后，仍可在 Windows 通知中心查看，最长保留 7 天，用户和系统仍可提前清除。点击通知打开 VMNotify；发送失败会显示在“最近通知”并写入诊断日志。首次检测到关注状态或闪烁后提醒；持续需要关注期间默认每 3 分钟重复。所有实例停止关注、取消应用选择、断开连接后不再重复。旧版气泡通知不会补入历史。
 
-Windows App SDK 的运行组件随程序部署，不需要另外安装 Windows App Runtime；.NET Desktop Runtime 10.0 仍需安装。依赖由官方 NuGet 包提供，按 x86 / x64 / ARM64 分别发布。卸载安装版时清理通知历史及注册；便携版删除或移动前，可在原目录运行 `VMNotify.exe --unregister-notifications` 清理该路径的注册。
+Windows App SDK 的运行组件随程序部署，不需要另外安装 Windows App Runtime；.NET Desktop Runtime 10.0 仍需安装。依赖由官方 NuGet 包提供，按 x86 / x64 / ARM64 分别发布。卸载时清理通知历史及注册。
 
 系统集成的公开接口、保留原因和验证方式见 [系统集成检查](docs/system-integrations.md)。
 7. 在“设置”开启“定时连接”，填写连接/断开时间（24 小时 `HH:mm`），点击“保存设置”。选择每天或中国工作日（含调休上班、排除放假及普通周末），按 Windows 本机时间执行，支持如 `22:00–07:00` 的跨午夜时段。启用后优先于“启动后自动连接”，时段外保持断开，托盘“连接虚拟机”不可用。手动断开暂停当前时段，下个时段自动恢复。选择托盘“连接虚拟机”或点击“保存并连接”可恢复当前时段连接。
 8. 定时连接需要 VMNotify 保持运行：关闭窗口后继续在托盘运行；右键托盘退出后不再执行。不会自动启动已退出的程序或唤醒电脑，睡眠恢复或程序启动后会按当前时段判断是否连接。可配合“登录 Windows 时启动”使用。
 
-安装版配置在 `%LOCALAPPDATA%\VMNotify\settings.json`；便携版通过 `portable.marker` 识别，配置保存在 EXE 旁。不要将个人设置或私钥打包发布。登录启动默认关闭，在“设置”勾选后点击“保存设置”才会设置。移动便携目录后应重新保存启动设置。
+配置保存在 `%LOCALAPPDATA%\VMNotify\settings.json`。不要将个人设置或私钥打包发布。登录启动默认关闭，在“设置”勾选后点击“保存设置”才会设置。
 
 ## 每个应用的通知规则
 
@@ -143,9 +143,9 @@ dotnet run --project tools/VMNotify.IconBuilder -c Release -- windows/VMNotify/A
 
 Linux 本机可使用 `cargo build --release --locked`。Windows 上 Rust 的 `--demo` 和单元测试可运行，真实采集必须在 Linux 运行。
 
-本地打包前，把两个 musl 构建产物分别放到 `artifacts/bundled-agents/bundled-agent-x86_64-unknown-linux-musl/vmnotify-agent` 和 `artifacts/bundled-agents/bundled-agent-aarch64-unknown-linux-musl/vmnotify-agent`；也可通过 `-AgentDirectory` 指定包含这两个目录的父目录。打包缺少任一架构时会失败，不会生成缺失采集端的 Windows 包。CI 自动下载同次构建的两个采集端，生成版本及哈希清单，并验证全部便携包包含两种架构。
+本地打包前，把两个 musl 构建产物分别放到 `artifacts/bundled-agents/bundled-agent-x86_64-unknown-linux-musl/vmnotify-agent` 和 `artifacts/bundled-agents/bundled-agent-aarch64-unknown-linux-musl/vmnotify-agent`；也可通过 `-AgentDirectory` 指定包含这两个目录的父目录。打包缺少任一架构时会失败，不会生成缺失采集端的 Windows 包。CI 自动下载同次构建的两个采集端，生成版本及哈希清单，并校验各 Windows 构建目录中的两种架构、文件大小和 SHA-256。
 
-GitHub Actions 构建两个 Linux 架构与六个 Windows 包并上传工作流 artifacts，在 main 分支版本变化时自动创建 Release。安装包暂未代码签名，首次运行可能出现 Windows 信誉提示。
+GitHub Actions 构建两个 Linux 架构与三个 Windows 安装包并上传工作流 artifacts，在 main 分支版本变化时自动创建 Release。安装包暂未代码签名，首次运行可能出现 Windows 信誉提示。
 
 ## 协议 v1
 

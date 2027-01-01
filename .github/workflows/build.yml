@@ -115,7 +115,7 @@ jobs:
         shell: pwsh
         run: |
           $publish = (Get-ChildItem artifacts/publish -Directory -Filter 'win-x64-*' | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
-          ./scripts/test-startup.ps1 -PublishDir $publish -OutputDirectory "$env:RUNNER_TEMP\startup-tests"
+          ./scripts/test-startup.ps1 -PublishDir $publish
       - name: Verify native notification payload and packaged dependencies
         shell: pwsh
         run: |

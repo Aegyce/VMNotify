@@ -90,8 +90,7 @@ public partial class MainWindow : Window
             scrollIdle.Stop();
             overlayBar?.BeginAnimation(OpacityProperty, new DoubleAnimation(0, TimeSpan.FromMilliseconds(250)));
         };
-        bool portable = File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.marker"));
-        settingsFile = Path.Combine(portable ? AppContext.BaseDirectory : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VMNotify"), "settings.json");
+        settingsFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VMNotify", "settings.json");
         if (!preview) try { iconHistory.Load(IconHistoryPath); } catch (Exception ex) { Diagnostics.Write("Icon history load failed: " + ex.Message); }
         using (var stream = System.Windows.Application.GetResourceStream(new Uri("pack://application:,,,/Assets/VMNotify.ico")).Stream)
         using (var loadedIcon = new System.Drawing.Icon(stream, 32, 32)) trayIcon = (System.Drawing.Icon)loadedIcon.Clone();
