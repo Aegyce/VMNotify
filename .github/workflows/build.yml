@@ -89,7 +89,7 @@ jobs:
       - name: Validate themes, layout and overlay scrollbar
         shell: pwsh
         run: dotnet run --project windows/VMNotify -c Release -- --preview "$env:RUNNER_TEMP\vmnotify-ui"
-      - name: Prepare portable Inno Setup compiler
+      - name: Prepare Inno Setup compiler
         shell: pwsh
         run: |
           Invoke-WebRequest https://api.nuget.org/v3-flatcontainer/tools.innosetup/7.1.0/tools.innosetup.7.1.0.nupkg -OutFile "$env:RUNNER_TEMP\inno.zip"
@@ -136,7 +136,6 @@ jobs:
           name: VMNotify-windows
           path: |
             artifacts/*-setup.exe
-            artifacts/*-portable.zip
             artifacts/SHA256SUMS-windows.txt
   agent:
     strategy:
@@ -200,13 +199,10 @@ jobs:
           cd release-assets
           for arch in x86 x64 arm64; do
             test -s "VMNotify-$RELEASE_VERSION-win-$arch-setup.exe"
-            test -s "VMNotify-$RELEASE_VERSION-win-$arch-portable.zip"
-            unzip -l "VMNotify-$RELEASE_VERSION-win-$arch-portable.zip" | grep 'linux-agent/x86_64/vmnotify-agent'
-            unzip -l "VMNotify-$RELEASE_VERSION-win-$arch-portable.zip" | grep 'linux-agent/aarch64/vmnotify-agent'
-            unzip -l "VMNotify-$RELEASE_VERSION-win-$arch-portable.zip" | grep 'linux-agent/manifest.json'
           done
-          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 7
-          for sums in SHA256SUMS-*.txt; do sha256sum -c "$sums"; done
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 4
+          test "$(wc -l < SHA256SUMS-windows.txt)" -eq 3
+          sha256sum -c SHA256SUMS-windows.txt
       - name: Publish complete release without replacing existing versions
         shell: bash
         env:

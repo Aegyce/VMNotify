@@ -35,12 +35,9 @@ foreach ($arch in $Architectures) {
     $runtime = Get-Content (Join-Path $publishDir 'VMNotify.runtimeconfig.json') -Raw | ConvertFrom-Json
     if ('Microsoft.WindowsDesktop.App' -notin $runtime.runtimeOptions.frameworks.name) { throw 'Desktop runtime dependency missing' }
     Copy-Item (Join-Path $repoRoot 'README.md'),(Join-Path $repoRoot 'LICENSE') -Destination $publishDir
-    Set-Content (Join-Path $publishDir 'portable.marker') 'Settings are saved beside VMNotify.exe.' -Encoding ascii
-    $zip = Join-Path $OutputDirectory "VMNotify-$Version-win-$arch-portable.zip"
-    Compress-Archive -Path "$publishDir\*" -DestinationPath $zip -Force
     & $Iscc /Qp "/DAppVersion=$Version" "/DArch=$arch" "/DPublishDir=$publishDir" "/DOutputDir=$OutputDirectory" (Join-Path $repoRoot 'packaging\windows.iss')
     if ($LASTEXITCODE) { throw "Installer compilation failed for $arch" }
 }
-Get-ChildItem $OutputDirectory -File | Where-Object Name -Match '^VMNotify-.*\.(zip|exe)$' |
+Get-Item -LiteralPath @($Architectures | ForEach-Object { Join-Path $OutputDirectory "VMNotify-$Version-win-$_-setup.exe" }) |
     Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $([IO.Path]::GetFileName($_.Path))" } |
     Set-Content (Join-Path $OutputDirectory 'SHA256SUMS-windows.txt') -Encoding ascii

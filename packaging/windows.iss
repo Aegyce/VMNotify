@@ -95,7 +95,7 @@ chinesesimplified.RuntimeRequired=VMNotify 需要 .NET Desktop Runtime 10.0（{#
 
 [Files]
 ; Do not change installer identity merely because an unchanged input was recopied.
-Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs notimestamp; Excludes: "portable.marker"
+Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs notimestamp
 
 [Icons]
 Name: "{group}\VMNotify"; Filename: "{app}\VMNotify.exe"

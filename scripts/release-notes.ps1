@@ -21,7 +21,7 @@ $body
 
 ## 下载与升级
 
-- 按 Windows 架构选择 x64、x86 或 ARM64；普通安装使用 setup.exe，便携使用 portable.zip。
+- 按 Windows 架构下载对应的 x64、x86 或 ARM64 安装程序（setup.exe）。
 - 需要与包架构一致的 .NET Desktop Runtime 10.0 和 Windows OpenSSH 客户端。
 - Windows 包内置 Linux 采集端 $agentVersion（x64 / ARM64），连接虚拟机时自动部署或升级，无需单独下载。
 - 从 v1.0 起可在“关于 → 检查更新 → 下载并升级”中更新。使用三段式版本号的旧版须从本发布页手动下载安装一次。
